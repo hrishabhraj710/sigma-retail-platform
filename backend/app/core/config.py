@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     MAX_IMPORT_ROWS: int = 50000
     UPLOAD_STORAGE_DIR: str = "./storage/uploads"
 
+    # Phase 5: Optional Local AI (Ollama) & Rate Limiting
+    AI_ENABLED: bool = False
+    AI_PROVIDER: str = "ollama"
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "llama3.2"
+    AI_TIMEOUT_SECONDS: float = 10.0
+    RATE_LIMIT_PER_MINUTE: int = 180
+
     def validate_production_safety(self) -> None:
         if self.APP_ENV.lower() not in ("development", "test"):
             if (

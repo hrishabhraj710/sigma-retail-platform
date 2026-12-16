@@ -7,6 +7,8 @@ import App from "@/App";
 import { AuthProvider, ProtectedRoute } from "@/hooks/useAuth";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { DataCentrePage } from "@/pages/DataCentrePage";
+import { CopilotPage } from "@/pages/CopilotPage";
+import { BusinessIntelligencePage } from "@/pages/BusinessIntelligencePage";
 import { api } from "@/services/api";
 
 function renderWithQuery(ui: React.ReactElement) {
@@ -175,5 +177,52 @@ describe("SIGMA Frontend Phase 1", () => {
       </AuthProvider>
     );
     await waitFor(() => expect(screen.getByText("Login Screen")).toBeInTheDocument());
+  });
+
+  it("renders AI Copilot and queries backend", async () => {
+    vi.spyOn(api, "getAiHealth").mockResolvedValue({
+      enabled: false,
+      provider: "ollama",
+      status: "disabled_deterministic_fallback",
+      model: null,
+    });
+    vi.spyOn(api, "queryCopilot").mockResolvedValue({
+      explanation: "Found 1 SKU at stockout risk.",
+      ai_mode: "deterministic_fallback",
+      calculated_data: {},
+    });
+
+    renderWithQuery(
+      <MemoryRouter>
+        <CopilotPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/AI Inventory Copilot/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Which products are at risk of stockout?"));
+    expect(await screen.findByText(/Found 1 SKU at stockout risk/i)).toBeInTheDocument();
+  });
+
+  it("renders Business Intelligence summary", async () => {
+    vi.spyOn(api, "getBiSummary").mockResolvedValue({
+      ai_mode: "deterministic_fallback",
+      ai_notice: "AI explanations unavailable; showing deterministic analytical summary.",
+      daily_business_summary: "Daily Business Summary: Health Score 92%.",
+      inventory_health_score: 92,
+      total_working_capital: 12000,
+      excess_inventory_exposure: 1500,
+      dead_stock_count: 1,
+      anomalies_detected: 0,
+      analytics_items: [],
+      supplier_performance: [],
+    });
+
+    renderWithQuery(
+      <MemoryRouter>
+        <BusinessIntelligencePage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/Daily Business Summary: Health Score 92%/i)).toBeInTheDocument();
   });
 });

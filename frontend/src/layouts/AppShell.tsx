@@ -3,6 +3,7 @@ import { NavLink, Outlet as RouterOutlet } from "react-router-dom";
 import {
   Activity,
   BarChart3,
+  Bot,
   Building2,
   ClipboardCheck,
   Database,
@@ -11,17 +12,22 @@ import {
   LayoutDashboard,
   LogOut,
   Package,
+  PieChart,
   Settings,
   ShoppingBag,
   Truck,
+  Zap,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 
 const NAV_ITEMS = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/intelligence", label: "Intelligence", icon: Activity },
+  { to: "/bi", label: "Business Intelligence", icon: PieChart },
+  { to: "/copilot", label: "AI Copilot", icon: Bot },
   { to: "/analytics", label: "Analytics & Forecasts", icon: BarChart3 },
   { to: "/replenishment", label: "Replenishment", icon: ClipboardCheck },
+  { to: "/automation", label: "Automation", icon: Zap },
   { to: "/procurement", label: "Procurement", icon: ShoppingBag },
   { to: "/suppliers", label: "Suppliers", icon: Truck },
   { to: "/sku-matching", label: "SKU Matching", icon: GitMerge },

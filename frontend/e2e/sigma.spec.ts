@@ -111,10 +111,17 @@ test("SIGMA full browser E2E: signup, outlets, ingestion, SKU match, intelligenc
   await page.locator("form").getByRole("button", { name: "Map Product" }).click();
   await expect(page.getByText("E2E-SKU-1 @ 50")).toBeVisible();
 
-  // 8. Run Intelligence Engine -> Approve Replenishment -> Create Draft PO
-  await page.getByRole("link", { name: "Intelligence" }).click();
+  // 8. Run Intelligence Engine -> Query AI Copilot & BI -> Approve Replenishment -> Create Draft PO
+  await page.getByRole("link", { name: "Intelligence", exact: true }).click();
   await page.getByRole("button", { name: "Run Intelligence Engine" }).click();
   await expect(page.getByText(/Intelligence cycle completed/i)).toBeVisible();
+
+  await page.getByRole("link", { name: "AI Copilot" }).click();
+  await page.getByRole("button", { name: "Which products are at risk of stockout?" }).click();
+  await expect(page.getByText(/SIGMA Copilot/i)).toBeVisible();
+
+  await page.getByRole("link", { name: "Business Intelligence" }).click();
+  await expect(page.getByText(/Daily Business Summary/i).first()).toBeVisible();
 
   await page.getByRole("link", { name: "Replenishment" }).click();
   await page.getByRole("button", { name: "Approve" }).first().click();

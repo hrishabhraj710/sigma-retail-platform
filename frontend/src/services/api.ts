@@ -323,4 +323,39 @@ export const api = {
 
   listInventoryMovements: () =>
     request<Array<Record<string, unknown>>>("/inventory/movements"),
+
+  // Phase 5: AI Copilot, Business Intelligence & Autonomous Operations
+  getAiHealth: () => request<Record<string, unknown>>("/ai/health"),
+
+  queryCopilot: (question: string, history?: Array<{ role: string; content: string }>) =>
+    request<Record<string, unknown>>("/ai/copilot/query", {
+      method: "POST",
+      body: JSON.stringify({ question, history: history || [] }),
+    }),
+
+  getBiSummary: () => request<Record<string, unknown>>("/bi/summary"),
+
+  listAutomationRules: () => request<Array<Record<string, unknown>>>("/automation/rules"),
+
+  createAutomationRule: (payload: {
+    rule_name: string;
+    rule_type: string;
+    threshold_days?: number;
+    auto_create_draft_po: boolean;
+  }) =>
+    request<Record<string, unknown>>("/automation/rules", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  toggleAutomationRule: (ruleId: string, is_enabled: boolean) =>
+    request<Record<string, unknown>>(`/automation/rules/${ruleId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_enabled }),
+    }),
+
+  runAutomation: () =>
+    request<Record<string, unknown>>("/automation/run", { method: "POST" }),
+
+  listAutomationLogs: () => request<Array<Record<string, unknown>>>("/automation/logs"),
 };

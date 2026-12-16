@@ -1,3 +1,4 @@
+from app.models.automation import AutomationRule, AutomationRunLog
 from app.models.catalog import Product
 from app.models.ingestion import DataSource, ImportError, ImportJob, ImportStagedRow
 from app.models.intelligence import (
@@ -42,4 +43,6 @@ __all__ = [
     "GoodsReceivedNote",
     "GoodsReceivedItem",
     "InventoryMovement",
+    "AutomationRule",
+    "AutomationRunLog",
 ]

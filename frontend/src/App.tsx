@@ -17,6 +17,9 @@ import { AnalyticsForecastsPage } from "@/pages/AnalyticsForecastsPage";
 import { ReplenishmentPage } from "@/pages/ReplenishmentPage";
 import { SuppliersPage } from "@/pages/SuppliersPage";
 import { ProcurementPage } from "@/pages/ProcurementPage";
+import { CopilotPage } from "@/pages/CopilotPage";
+import { BusinessIntelligencePage } from "@/pages/BusinessIntelligencePage";
+import { AutomationPage } from "@/pages/AutomationPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -46,8 +49,11 @@ export function App() {
             >
               <Route index element={<OverviewPage />} />
               <Route path="intelligence" element={<IntelligencePage />} />
+              <Route path="bi" element={<BusinessIntelligencePage />} />
+              <Route path="copilot" element={<CopilotPage />} />
               <Route path="analytics" element={<AnalyticsForecastsPage />} />
               <Route path="replenishment" element={<ReplenishmentPage />} />
+              <Route path="automation" element={<AutomationPage />} />
               <Route path="procurement" element={<ProcurementPage />} />
               <Route path="suppliers" element={<SuppliersPage />} />
               <Route path="sku-matching" element={<SkuMatchingPage />} />
