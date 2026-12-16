@@ -62,6 +62,8 @@ def _build_engine(database_url: str):
     connect_args = {}
     if database_url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
+    elif database_url.startswith("postgresql"):
+        connect_args["connect_timeout"] = 10
     eng = create_engine(
         database_url,
         connect_args=connect_args,

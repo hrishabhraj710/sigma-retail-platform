@@ -30,7 +30,8 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    connectable = create_engine(db_url, poolclass=pool.NullPool)
+    connect_args = {"connect_timeout": 10} if db_url.startswith("postgresql") else {}
+    connectable = create_engine(db_url, connect_args=connect_args, poolclass=pool.NullPool)
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
