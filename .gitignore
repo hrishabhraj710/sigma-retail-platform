@@ -1,0 +1,19 @@
+# Environments & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.db
+*.sqlite3
+storage/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+test-results/
+playwright-report/
