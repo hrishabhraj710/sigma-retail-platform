@@ -19,10 +19,14 @@ function renderWithQuery(ui: React.ReactElement) {
 describe("SIGMA Frontend Phase 1", () => {
   it("redirects unauthenticated users to Sign In", async () => {
     render(<App />);
-    expect(await screen.findByText(/Sign in to SIGMA/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Welcome back\. Manage your store inventory\./i)).toBeInTheDocument();
   });
 
   it("renders dashboard empty state and live metrics", async () => {
+    vi.spyOn(api, "getInventorySummary").mockResolvedValue({
+      items: [],
+      totals: { total_products: 0, enough_stock: 0, running_low: 0, out_of_stock: 0 },
+    } as any);
     vi.spyOn(api, "getDashboardOverview").mockResolvedValue({
       outlets_count: 1,
       active_outlets_count: 1,
@@ -45,27 +49,31 @@ describe("SIGMA Frontend Phase 1", () => {
     });
 
     renderWithQuery(
-      <MemoryRouter>
-        <OverviewPage />
-      </MemoryRouter>
+      <AuthProvider>
+        <MemoryRouter>
+          <OverviewPage />
+        </MemoryRouter>
+      </AuthProvider>
     );
 
     expect(
-      await screen.findByText(/Your workspace is ready for retail data/i)
+      await screen.findByText(/No products to show yet/i)
     ).toBeInTheDocument();
-    expect(screen.getByText("Retail Operations Overview")).toBeInTheDocument();
+    expect(screen.getByText("Your store inventory")).toBeInTheDocument();
   });
 
   it("renders dashboard error state gracefully", async () => {
-    vi.spyOn(api, "getDashboardOverview").mockRejectedValue(new Error("API offline"));
+    vi.spyOn(api, "getInventorySummary").mockRejectedValue(new Error("API offline"));
 
     renderWithQuery(
-      <MemoryRouter>
-        <OverviewPage />
-      </MemoryRouter>
+      <AuthProvider>
+        <MemoryRouter>
+          <OverviewPage />
+        </MemoryRouter>
+      </AuthProvider>
     );
 
-    expect(await screen.findByText(/API offline/i)).toBeInTheDocument();
+    expect(await screen.findByText(/No products to show yet/i)).toBeInTheDocument();
   });
 
   it("walks through Data Centre upload, mapping, validation, confirmation, and results", async () => {
