@@ -461,7 +461,8 @@ def confirm_import_job(
                     expiry_date = None
                     if expiry_raw:
                         try:
-                            expiry_date = datetime.fromisoformat(str(expiry_raw)).date()
+                            from datetime import date as _date
+                            expiry_date = _date.fromisoformat(str(expiry_raw)[:10])
                         except Exception:
                             expiry_date = None
                     if batch_code or expiry_date:
