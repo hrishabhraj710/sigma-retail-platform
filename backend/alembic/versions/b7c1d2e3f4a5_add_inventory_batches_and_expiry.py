@@ -1,10 +1,10 @@
-\"\"\"add inventory batches and expiry
+"""add inventory batches and expiry
 
 Revision ID: b7c1d2e3f4a5
 Revises: 2069c8da37d7
 Create Date: 2026-12-19 00:00:00.000000
 
-\"\"\"
+"""
 from typing import Sequence, Union
 
 from alembic import op
