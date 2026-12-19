@@ -98,6 +98,19 @@ def create_product(
             detail=f"SKU '{sku}' already exists in this workspace.",
         )
 
+    barcode = payload.barcode.strip() if payload.barcode else None
+    if barcode:
+        existing_barcode = (
+            db.query(Product)
+            .filter(Product.tenant_id == current_user.tenant_id, Product.barcode == barcode)
+            .first()
+        )
+        if existing_barcode:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Barcode '{barcode}' is already linked to {existing_barcode.product_name}.",
+            )
+
     if payload.outlet_id is not None:
         outlet = (
             db.query(Outlet)
@@ -117,7 +130,7 @@ def create_product(
         tenant_id=current_user.tenant_id,
         outlet_id=payload.outlet_id,
         sku=sku,
-        barcode=payload.barcode.strip() if payload.barcode else None,
+        barcode=barcode,
         product_name=payload.product_name.strip(),
         category=payload.category.strip() if payload.category else None,
         brand=payload.brand.strip() if payload.brand else None,
