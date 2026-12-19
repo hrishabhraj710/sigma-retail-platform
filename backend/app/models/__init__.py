@@ -1,5 +1,5 @@
 from app.models.automation import AutomationRule, AutomationRunLog
-from app.models.catalog import Product
+from app.models.catalog import CatalogProduct, CatalogProductImage, Product, ProductImage
 from app.models.ingestion import DataSource, ImportError, ImportJob, ImportStagedRow
 from app.models.intelligence import (
     DemandForecast,
@@ -24,6 +24,9 @@ __all__ = [
     "User",
     "Outlet",
     "Product",
+    "CatalogProduct",
+    "CatalogProductImage",
+    "ProductImage",
     "SalesTransaction",
     "SalesTransactionItem",
     "InventorySnapshot",

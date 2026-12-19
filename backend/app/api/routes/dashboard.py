@@ -337,8 +337,8 @@ def inventory_summary(
         if pid not in by_product:
             by_product[pid] = {
                 "product_id": pid, "sku": prod.sku, "barcode": prod.barcode, "product_name": prod.product_name,
-                "category": prod.category, "brand": prod.brand, "unit_of_measure": prod.unit_of_measure,
-                "selling_price": str(prod.selling_price), "status": prod.status, "total_quantity": 0.0, "outlets": [],
+                "category": prod.category, "brand": prod.brand, "pack_size": getattr(prod, 'pack_size', None), "unit_of_measure": prod.unit_of_measure,
+                "selling_price": str(prod.selling_price), "status": prod.status, "image_url": getattr(prod, 'image_url', None), "image_source": getattr(prod, 'image_source', None), "total_quantity": 0.0, "outlets": [],
                 "earliest_expiry": None, "expiring_soon": False, "expired_batches": False, "active_batches": 0,
             }
     for pid, info in batch_map.items():
@@ -410,6 +410,39 @@ def _apply_batch_delta(db, *, tenant_id, outlet_id, product_id, delta: Decimal, 
         remaining -= take
     # if no batches exist, that's fine (snapshot is source of truth for aggregate); we don't block.
 
+
+
+@router.get("/inventory/movements", response_model=list[dict])
+def list_inventory_movements(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = (
+        db.query(InventoryMovement, Product.sku, Product.product_name, Outlet.outlet_code, Outlet.outlet_name)
+        .join(Product, Product.id == InventoryMovement.product_id)
+        .join(Outlet, Outlet.id == InventoryMovement.outlet_id)
+        .filter(InventoryMovement.tenant_id == current_user.tenant_id)
+        .order_by(InventoryMovement.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": str(m.InventoryMovement.id),
+            "product_id": str(m.InventoryMovement.product_id),
+            "sku": m.sku,
+            "product_name": m.product_name,
+            "outlet_code": m.outlet_code,
+            "outlet_name": m.outlet_name,
+            "movement_type": m.InventoryMovement.movement_type,
+            "quantity_delta": float(m.InventoryMovement.quantity_delta),
+            "previous_stock_qty": float(m.InventoryMovement.previous_stock_qty),
+            "new_stock_qty": float(m.InventoryMovement.new_stock_qty),
+            "created_at": m.InventoryMovement.created_at.isoformat() if m.InventoryMovement.created_at else None,
+        }
+        for m in rows
+    ]
 
 @router.get("/inventory/batches", response_model=dict)
 def list_inventory_batches(

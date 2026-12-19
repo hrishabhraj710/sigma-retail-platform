@@ -17,6 +17,7 @@ from app.models.catalog import Product
 from app.models.ingestion import DataSource, ImportError, ImportJob, ImportStagedRow
 from app.models.operations import InventoryBatch, InventorySnapshot, SalesTransaction, SalesTransactionItem
 from app.services.audit import record_audit_event
+from app.services.product_catalog import get_or_fetch_catalog_product, normalize_barcode, sync_product_from_catalog
 from app.services.sku_matching import upsert_unmatched_sku_mappings
 
 
@@ -342,11 +343,12 @@ def confirm_import_job(
                     if exists:
                         skipped_dup += 1
                         continue
+                    barcode = normalize_barcode(d.get("barcode"))
                     product = Product(
                         tenant_id=tenant_id,
                         outlet_id=uuid.UUID(d["outlet_id"]) if d.get("outlet_id") else None,
                         sku=sku,
-                        barcode=d.get("barcode"),
+                        barcode=barcode,
                         product_name=d["product_name"],
                         category=d.get("category"),
                         brand=d.get("brand"),
@@ -358,6 +360,12 @@ def confirm_import_job(
                         source_record_id=sku,
                         last_import_job_id=job.id,
                     )
+                    if barcode:
+                        try:
+                            catalog = get_or_fetch_catalog_product(db, barcode=barcode)
+                            sync_product_from_catalog(product, catalog)
+                        except Exception:
+                            pass
                     db.add(product)
                     inserted += 1
 

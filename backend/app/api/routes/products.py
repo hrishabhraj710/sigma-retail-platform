@@ -12,8 +12,56 @@ from app.models.operations import InventorySnapshot
 from app.models.tenant import Outlet, User
 from app.schemas.catalog import PaginatedProducts, ProductCreate, ProductOut
 from app.services.audit import record_audit_event
+from app.services.product_catalog import get_or_fetch_catalog_product, normalize_barcode, sync_product_from_catalog
 
 router = APIRouter(prefix="/products", tags=["Products"])
+
+
+def _catalog_for_barcode(db: Session, barcode: str | None):
+    norm = normalize_barcode(barcode)
+    if not norm:
+        return None
+    return get_or_fetch_catalog_product(db, barcode=norm)
+
+
+@router.get("/catalog/lookup", response_model=dict)
+def lookup_catalog_barcode(
+    barcode: str = Query(..., min_length=3, max_length=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    norm = normalize_barcode(barcode)
+    if not norm:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A barcode is required.")
+    catalog = _catalog_for_barcode(db, norm)
+    existing = (
+        db.query(Product)
+        .filter(Product.tenant_id == current_user.tenant_id, Product.barcode == norm)
+        .first()
+    )
+    if not existing:
+        for v in [norm, norm.lstrip('0')] if norm.isdigit() else [norm]:
+            existing = db.query(Product).filter(Product.tenant_id == current_user.tenant_id, Product.barcode == v).first()
+            if existing:
+                break
+    return {
+        "barcode": norm,
+        "product": ProductOut.model_validate(existing) if existing else None,
+        "catalog": {
+            "id": str(catalog.id),
+            "barcode": catalog.barcode,
+            "product_name": catalog.product_name or None,
+            "brand": catalog.brand,
+            "category": catalog.category,
+            "pack_size": catalog.pack_size,
+            "unit": catalog.unit,
+            "image_url": catalog.primary_image_url,
+            "image_source": catalog.primary_image_source,
+            "image_attribution": catalog.primary_image_attribution,
+            "source": catalog.source,
+            "verification_status": catalog.verification_status,
+        } if catalog and (catalog.product_name or catalog.primary_image_url) else None,
+    }
 
 
 @router.get("", response_model=PaginatedProducts)
@@ -98,7 +146,7 @@ def create_product(
             detail=f"SKU '{sku}' already exists in this workspace.",
         )
 
-    barcode = payload.barcode.strip() if payload.barcode else None
+    barcode = normalize_barcode(payload.barcode)
     if barcode:
         existing_barcode = (
             db.query(Product)
@@ -134,12 +182,25 @@ def create_product(
         product_name=payload.product_name.strip(),
         category=payload.category.strip() if payload.category else None,
         brand=payload.brand.strip() if payload.brand else None,
+        pack_size=payload.pack_size.strip() if getattr(payload, 'pack_size', None) else None,
         unit_of_measure=payload.unit_of_measure.strip().lower(),
         selling_price=payload.selling_price,
         cost_price=payload.cost_price,
         status=payload.status,
+        image_url=(str(payload.image_url).strip() if getattr(payload, 'image_url', None) else None),
         source_system="manual_ui",
     )
+    if barcode:
+        catalog = _catalog_for_barcode(db, barcode)
+        if catalog:
+            sync_product_from_catalog(product, catalog)
+            # manual name wins; only fill missing
+            if not product.image_url and catalog.primary_image_url:
+                product.image_url = catalog.primary_image_url
+                product.image_source = catalog.primary_image_source or catalog.source
+                product.image_attribution = catalog.primary_image_attribution
+            if not product.catalog_product_id:
+                product.catalog_product_id = catalog.id
     db.add(product)
     db.flush()
     record_audit_event(
@@ -151,6 +212,32 @@ def create_product(
         entity_id=str(product.id),
         metadata={"sku": sku},
     )
+    db.commit()
+    db.refresh(product)
+    return ProductOut.model_validate(product)
+
+
+@router.patch('/{product_id}/image', response_model=ProductOut)
+def update_product_image(
+    product_id: uuid.UUID,
+    payload: dict,
+    current_user: User = Depends(require_roles("owner", "admin", "operations_manager")),
+    db: Session = Depends(get_db),
+) -> ProductOut:
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.tenant_id == current_user.tenant_id)
+        .first()
+    )
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+    image_url = str(payload.get('image_url') or '').strip() or None
+    if image_url and not (image_url.startswith('https://') or image_url.startswith('http://')):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image URL must start with http:// or https://")
+    product.image_url = image_url
+    product.image_source = 'retailer_upload' if image_url else None
+    product.image_attribution = 'Uploaded by retailer' if image_url else None
+    record_audit_event(db, tenant_id=current_user.tenant_id, user_id=current_user.id, action='product.image_updated', entity_type='product', entity_id=str(product.id), metadata={'image_url': image_url})
     db.commit()
     db.refresh(product)
     return ProductOut.model_validate(product)

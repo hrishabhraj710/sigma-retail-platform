@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     MAX_IMPORT_ROWS: int = 50000
     UPLOAD_STORAGE_DIR: str = "./storage/uploads"
 
+    # Optional Supabase Storage for retailer product photos. Never put service-role key in frontend.
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_RETAIL_BUCKET: str = "retailer-product-images"
+    SUPABASE_SHARED_BUCKET: str = "shared-product-images"
+    PUBLIC_API_BASE_URL: str = "https://sigma-api-2ljb.onrender.com"
+
     # Explicit opt-in for idempotent demo seeding in production.
     SIGMA_SEED_DEMO: bool = False
 

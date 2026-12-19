@@ -14,7 +14,7 @@ export function ScanPage() {
   const [batchCode, setBatchCode] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ sku: "", barcode: "", product_name: "", category: "", unit_of_measure: "pcs", selling_price: "0", cost_price: "0" });
+  const [form, setForm] = useState({ sku: "", barcode: "", product_name: "", category: "", brand: "", pack_size: "", unit_of_measure: "pcs", selling_price: "0", cost_price: "0" });
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
@@ -28,6 +28,23 @@ export function ScanPage() {
     const v = value.trim();
     if (!v) return;
     setMessage(null); setFound(null); setShowCreate(false);
+    try {
+      const r = await api.lookupCatalogByBarcode(v);
+      if (r.product) {
+        const sum = (summary.data?.items || []).find((i:any)=>i.product_id===r.product.id);
+        setFound({ ...r.product, total_quantity: sum?.total_quantity ?? 0, stock_status: sum?.stock_status ?? 'out_of_stock', unit_of_measure: r.product.unit_of_measure, image_url: r.product.image_url || r.catalog?.image_url || null, image_source: r.product.image_source || r.catalog?.image_source || null });
+        setMessage("Product found in your store.");
+        return;
+      }
+      if (r.catalog) {
+        setMessage("Product found in global catalogue. Confirm details and add stock.");
+        setShowCreate(true);
+        setForm(f => ({ ...f, barcode: r.barcode || v, sku: f.sku || `SKU-${String(r.barcode||v).slice(-6)}`, product_name: r.catalog.product_name || '', category: r.catalog.category || '', brand: r.catalog.brand || '', pack_size: r.catalog.pack_size || '', unit_of_measure: r.catalog.unit || 'pcs' }));
+        (setFound as any)({ image_url: r.catalog.image_url || null, image_source: r.catalog.image_source || null, catalog_only: true, product_name: r.catalog.product_name });
+        return;
+      }
+    } catch {}
+    // fallback local search
     const res = await api.listProducts({ search: v, page: 1, page_size: 10 });
     const exact = (res.items || []).find((p: any) => String(p.barcode || '').trim() === v || String(p.sku || '').trim().toLowerCase() === v.toLowerCase()) || (res.items || [])[0];
     if (exact) {
@@ -35,7 +52,7 @@ export function ScanPage() {
       setFound({ ...exact, total_quantity: sum?.total_quantity ?? 0, stock_status: sum?.stock_status ?? 'out_of_stock', unit_of_measure: exact.unit_of_measure });
       setMessage("Product found.");
     } else {
-      setMessage("No product found for this barcode/SKU. You can add it now.");
+      setMessage("No product found for this barcode. You can add it now.");
       setShowCreate(true);
       setForm(f => ({ ...f, barcode: /^\d{6,}$/.test(v) ? v : f.barcode, sku: f.sku || `SKU-${v.slice(-6)}`, product_name: "" }));
     }
@@ -97,7 +114,7 @@ export function ScanPage() {
   const createProduct = useMutation({
     mutationFn: async () => {
       if (!form.product_name.trim() || !form.sku.trim()) throw new Error('Product name and SKU are required.');
-      const payload = { ...form, selling_price: Number(form.selling_price||0), cost_price: Number(form.cost_price||0), barcode: form.barcode || null, category: form.category || null, brand: null };
+      const payload = { ...form, selling_price: Number(form.selling_price||0), cost_price: Number(form.cost_price||0), barcode: form.barcode || null, category: form.category || null, brand: (form as any).brand || null, pack_size: (form as any).pack_size || null };
       const p = await api.createProduct(payload);
       const n = Number(qty);
       const oid = outletId || outlets.data?.[0]?.id;
@@ -150,11 +167,20 @@ export function ScanPage() {
             {message && <div className="mt-3 rounded-xl bg-stone-50 px-3 py-2 text-sm text-slate-700">{message}</div>}
           </div>
 
-          {found && (
+          {found && !showCreate && (
             <div className="card p-5">
               <div className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Product found</div>
-              <div className="mt-2 text-lg font-bold text-slate-900">{found.product_name || found.name}</div>
-              <div className="mt-1 text-sm text-slate-500">SKU: {found.sku} {found.barcode ? `· Barcode: ${found.barcode}` : ''}</div>
+              <div className="mt-3 flex gap-4">
+                <div className="h-24 w-24 shrink-0 overflow-hidden rounded-2xl bg-stone-50 ring-1 ring-stone-200">
+                  {found.image_url ? <img src={found.image_url} alt={found.product_name||'Product'} className="h-full w-full object-contain p-2" /> : <div className="flex h-full w-full items-center justify-center text-xs text-slate-400">No photo</div>}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-lg font-bold text-slate-900">{found.product_name || found.name}</div>
+                  <div className="mt-1 text-sm text-slate-500">{[found.brand, found.pack_size].filter(Boolean).join(' · ') || found.category || 'Product'}</div>
+                  <div className="mt-1 text-xs text-slate-500">SKU: {found.sku || '-'} {found.barcode ? `• Barcode: ${found.barcode}` : ''}</div>
+                  {found.image_source ? <div className="mt-1 text-[11px] text-slate-400">Photo source: {found.image_source}</div> : null}
+                </div>
+              </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <div className="rounded-xl bg-stone-50 p-3"><div className="text-xs text-slate-500">Available now</div><div className="mt-1 text-xl font-extrabold text-slate-900">{Number(found.total_quantity||0).toLocaleString()} <span className="text-sm font-medium text-slate-500">{found.unit_of_measure}</span></div></div>
                 <div className="rounded-xl bg-stone-50 p-3"><div className="text-xs text-slate-500">Status</div><div className="mt-2 text-sm font-semibold text-slate-900">{found.stock_status === 'out_of_stock' ? 'Out of stock' : found.stock_status === 'running_low' ? 'Running low' : 'Enough stock'}</div></div>
@@ -178,6 +204,8 @@ export function ScanPage() {
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">SKU / code *</span><input className="form-input" value={form.sku} onChange={e=>setForm({...form,sku:e.target.value})} /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Barcode</span><input className="form-input" value={form.barcode} onChange={e=>setForm({...form,barcode:e.target.value})} /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Category</span><input className="form-input" value={form.category} onChange={e=>setForm({...form,category:e.target.value})} /></label>
+                <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Brand</span><input className="form-input" value={(form as any).brand || ''} onChange={e=>setForm({...form,brand:e.target.value} as any)} /></label>
+                <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Pack size</span><input className="form-input" value={(form as any).pack_size || ''} onChange={e=>setForm({...form,pack_size:e.target.value} as any)} placeholder="e.g. 100g / 1L" /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Unit</span><input className="form-input" value={form.unit_of_measure} onChange={e=>setForm({...form,unit_of_measure:e.target.value})} /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Quantity to add</span><input className="form-input" type="number" min="0" value={qty} onChange={e=>setQty(e.target.value)} /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Selling price</span><input className="form-input" type="number" min="0" step="0.01" value={form.selling_price} onChange={e=>setForm({...form,selling_price:e.target.value})} /></label>

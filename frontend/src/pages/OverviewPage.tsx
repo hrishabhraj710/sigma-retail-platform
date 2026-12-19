@@ -6,9 +6,10 @@ import { api } from "@/services/api";
 import { useAuth } from "@/hooks/useAuth";
 
 type SummaryItem = {
-  product_id: string; sku: string; barcode?: string | null; product_name: string; category?: string | null;
+  product_id: string; sku: string; barcode?: string | null; product_name: string; category?: string | null; brand?: string | null; pack_size?: string | null;
   unit_of_measure: string; total_quantity: number; stock_status: "enough"|"running_low"|"out_of_stock"; outlets: any[];
   earliest_expiry?: string | null; expiring_soon?: boolean; expired_batches?: boolean; active_batches?: number;
+  image_url?: string | null; image_source?: string | null;
 };
 
 function statusMeta(status: string) {
@@ -21,33 +22,42 @@ function ProductTile({ item, onAdd }: { item: SummaryItem; onAdd: (p: SummaryIte
   const m = statusMeta(item.stock_status);
   const qty = Number(item.total_quantity || 0);
   return (
-    <div className="card group flex flex-col p-4 transition hover:shadow-soft">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100 text-lg font-bold text-stone-500">
-          {(item.product_name || "?").slice(0,1).toUpperCase()}
+    <div className="card group flex flex-col overflow-hidden transition hover:shadow-soft">
+      <div className="relative aspect-[4/3] w-full bg-stone-50">
+        {item.image_url ? (
+          <img src={item.image_url} alt={item.product_name} loading="lazy" className="h-full w-full object-contain p-3" onError={(e)=>{ (e.currentTarget as HTMLImageElement).style.display='none'; const fb=e.currentTarget.nextElementSibling as HTMLElement|null; if(fb) fb.classList.remove('hidden'); }} />
+        ) : null}
+        <div className={`${item.image_url ? 'hidden' : ''} absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-400`}>
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white ring-1 ring-stone-200"><Boxes className="h-7 w-7 text-stone-400" /></div>
+          <span className="text-[11px] font-medium text-slate-500">No photo yet</span>
         </div>
-        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${m.cls}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />{m.label}
-        </span>
+        <div className="absolute left-3 top-3">
+          <span className={`inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold ring-1 shadow-sm ${m.cls}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />{m.label}
+          </span>
+        </div>
       </div>
-      <div className="mt-4 min-w-0">
-        <div className="truncate text-sm font-semibold text-slate-900">{item.product_name}</div>
-        <div className="mt-0.5 truncate text-xs text-slate-500">{item.category || "Uncategorised"}{item.barcode ? ` · ${item.barcode}` : ""}</div>
-        {(item.expired_batches || item.expiring_soon) && (
-          <div className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${item.expired_batches ? 'bg-rose-50 text-rose-700' : 'bg-orange-50 text-orange-700'}`}>
-            {item.expired_batches ? 'Has expired batch' : 'Expiring soon'}
+      <div className="flex flex-1 flex-col p-4">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-semibold text-slate-900">{item.product_name}</div>
+          <div className="mt-0.5 truncate text-xs text-slate-500">{[item.brand, item.pack_size].filter(Boolean).join(' · ') || item.category || 'Uncategorised'}</div>
+          {item.barcode ? <div className="mt-0.5 truncate text-[11px] text-slate-400">Barcode: {item.barcode}</div> : null}
+          {(item.expired_batches || item.expiring_soon) && (
+            <div className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${item.expired_batches ? 'bg-rose-50 text-rose-700' : 'bg-orange-50 text-orange-700'}`}>
+              {item.expired_batches ? 'Has expired batch' : 'Expiring soon'}
+            </div>
+          )}
+          {item.earliest_expiry && !item.expired_batches && !item.expiring_soon && (
+            <div className="mt-2 text-[11px] text-slate-500">Expiry: {item.earliest_expiry}</div>
+          )}
+        </div>
+        <div className="mt-4 flex items-end justify-between gap-3">
+          <div>
+            <div className="text-2xl font-extrabold tracking-tight text-slate-900">{qty.toLocaleString()}</div>
+            <div className="text-xs font-medium uppercase tracking-wide text-slate-400">{item.unit_of_measure || "units"}</div>
           </div>
-        )}
-        {item.earliest_expiry && !item.expired_batches && !item.expiring_soon && (
-          <div className="mt-2 text-[11px] text-slate-500">Expiry: {item.earliest_expiry}</div>
-        )}
-      </div>
-      <div className="mt-4 flex items-end justify-between gap-3">
-        <div>
-          <div className="text-2xl font-extrabold tracking-tight text-slate-900">{qty.toLocaleString()}</div>
-          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">{item.unit_of_measure || "units"}</div>
+          <button onClick={() => onAdd(item)} className="rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800">Add stock</button>
         </div>
-        <button onClick={() => onAdd(item)} className="rounded-xl bg-stone-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-800">Add stock</button>
       </div>
     </div>
   );

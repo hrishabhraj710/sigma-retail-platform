@@ -138,6 +138,25 @@ export const api = {
   createProduct: (payload: any) =>
     request<Product>("/products", { method: "POST", body: JSON.stringify(payload) }),
 
+  lookupCatalogByBarcode: (barcode: string) =>
+    request<any>(`/products/catalog/lookup?barcode=${encodeURIComponent(barcode)}`),
+
+  updateProductImage: (id: string, imageUrl: string | null) =>
+    request<Product>(`/products/${id}/image`, { method: "PATCH", body: JSON.stringify({ image_url: imageUrl }) }),
+
+  uploadProductImage: (id: string, imageUrl: string, shareConsent: boolean) =>
+    request<any>(`/products/${id}/images`, { method: "POST", body: JSON.stringify({ image_url: imageUrl, share_consent: shareConsent }) }),
+
+  listProductImages: (id: string) => request<any[]>(`/products/${id}/images`),
+
+  updatePhotoShare: (imageId: string, shareConsent: boolean) =>
+    request<any>(`/products/images/${imageId}/share`, { method: "PATCH", body: JSON.stringify({ share_consent: shareConsent }) }),
+
+  listPendingSharedPhotos: () => request<any[]>("/catalog/images/pending"),
+
+  reviewSharedPhoto: (imageId: string, approve: boolean) =>
+    request<any>(`/products/images/${imageId}/review`, { method: "PATCH", body: JSON.stringify({ approve }) }),
+
   getInventorySummary: () => request<any>("/inventory/summary"),
 
   adjustInventory: (payload: { product_id: string; outlet_id: string; quantity_delta: number; movement_type: string; note?: string; batch_code?: string; expiry_date?: string }) =>

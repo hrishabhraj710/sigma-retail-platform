@@ -15,6 +15,19 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
 
   const outlets = useQuery({ queryKey: ["outlets"], queryFn: api.listOutlets });
+  const isAdmin = user?.role === "admin";
+  const pendingPhotos = useQuery({
+    queryKey: ["pending-shared-photos"],
+    queryFn: api.listPendingSharedPhotos,
+    enabled: isAdmin,
+  });
+
+  const reviewPhoto = async (id: string, approve: boolean) => {
+    setErr(null); setSaved(null); setBusy(true);
+    try { await api.reviewSharedPhoto(id, approve); await pendingPhotos.refetch(); setSaved(approve ? "Photo approved for the shared catalogue." : "Photo rejected."); }
+    catch (error) { setErr(error instanceof Error ? error.message : "Could not review photo"); }
+    finally { setBusy(false); }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault(); setSaved(null); setErr(null);
@@ -76,6 +89,28 @@ export function SettingsPage() {
           <div className="sm:col-span-2"><button disabled={busy} className="btn-secondary"><Plus className="h-4 w-4" />{busy?'Adding...':'Add outlet'}</button></div>
         </form>
       </div>
+
+      {isAdmin && (
+        <div className="card p-6">
+          <h2 className="text-base font-semibold text-slate-900">Shared photo review</h2>
+          <p className="mt-1 text-sm text-slate-500">Approve retailer-submitted photos only when the retailer has consented and the image is suitable.</p>
+          <div className="mt-4 space-y-2">
+            {(pendingPhotos.data||[]).map((p:any)=>(
+              <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <img src={p.file_url} alt="Submitted product" className="h-12 w-12 rounded-lg object-contain ring-1 ring-stone-200" />
+                  <div className="text-xs text-slate-500">Submitted {new Date(p.created_at).toLocaleString()}</div>
+                </div>
+                <div className="flex gap-2">
+                  <button disabled={busy} onClick={()=>reviewPhoto(p.id,true)} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white">Approve</button>
+                  <button disabled={busy} onClick={()=>reviewPhoto(p.id,false)} className="rounded-lg bg-stone-100 px-3 py-2 text-xs font-semibold text-slate-700">Reject</button>
+                </div>
+              </div>
+            ))}
+            {!(pendingPhotos.data||[]).length && <div className="rounded-xl bg-stone-50 px-4 py-3 text-sm text-slate-500">No photos pending review.</div>}
+          </div>
+        </div>
+      )}
 
       <div className="card space-y-2 p-6">
         <h2 className="text-base font-semibold text-slate-900">Your account</h2>
