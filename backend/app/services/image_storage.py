@@ -1,6 +1,7 @@
 import base64
 import binascii
 import re
+import uuid
 from typing import Tuple
 
 import httpx
@@ -34,6 +35,34 @@ def parse_image_data_url(value: str) -> Tuple[bytes, str]:
     return raw, content_type
 
 
+def _validate_storage_path(path: str) -> str:
+    """Allow only internally generated UUID-based object keys.
+
+    Both buckets are private and accessed with a server-side key, so a malformed
+    or injected path must never be sent to Supabase Storage.
+    """
+    value = (path or "").strip()
+    parts = value.split("/")
+    if len(parts) != 3:
+        raise RuntimeError("Invalid image storage path.")
+    stem, separator, extension = parts[-1].rpartition(".")
+    if not separator or extension not in ("jpg", "png", "webp"):
+        raise RuntimeError("Invalid image storage path.")
+    identifiers = parts[:-1]
+    if parts[0] == "shared":
+        identifiers = parts[1:-1]
+        if len(identifiers) != 1:
+            raise RuntimeError("Invalid image storage path.")
+    elif len(identifiers) != 2:
+        raise RuntimeError("Invalid image storage path.")
+    try:
+        for identifier in [*identifiers, stem]:
+            uuid.UUID(identifier)
+    except (ValueError, AttributeError, TypeError):
+        raise RuntimeError("Invalid image storage path.")
+    return value
+
+
 def storage_enabled() -> bool:
     s = get_settings()
     return bool(s.SUPABASE_URL and s.SUPABASE_SERVICE_ROLE_KEY)
@@ -55,7 +84,8 @@ def upload_image(path: str, content: bytes, content_type: str, *, shared: bool =
     if not storage_enabled():
         raise RuntimeError("Product photo storage is not configured. Set Supabase Storage server-side variables.")
     bucket = s.SUPABASE_SHARED_BUCKET if shared else s.SUPABASE_RETAIL_BUCKET
-    url = f"{s.SUPABASE_URL.rstrip('/')}/storage/v1/object/{bucket}/{path.lstrip('/')}"
+    safe_path = _validate_storage_path(path)
+    url = f"{s.SUPABASE_URL.rstrip('/')}/storage/v1/object/{bucket}/{safe_path.lstrip('/')}"
     response = httpx.post(
         url,
         headers=_headers(content_type),
@@ -73,7 +103,8 @@ def download_image(path: str, *, shared: bool = False) -> Tuple[bytes, str]:
     if not storage_enabled():
         raise RuntimeError("Product photo storage is not configured. Set Supabase Storage server-side variables.")
     bucket = s.SUPABASE_SHARED_BUCKET if shared else s.SUPABASE_RETAIL_BUCKET
-    url = f"{s.SUPABASE_URL.rstrip('/')}/storage/v1/object/{bucket}/{path.lstrip('/')}"
+    safe_path = _validate_storage_path(path)
+    url = f"{s.SUPABASE_URL.rstrip('/')}/storage/v1/object/{bucket}/{safe_path.lstrip('/')}"
     response = httpx.get(url, headers=_headers(), timeout=20.0)
     if response.status_code != 200:
         raise RuntimeError("Stored image could not be loaded.")

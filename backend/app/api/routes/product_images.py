@@ -35,6 +35,17 @@ def _owned_image(db: Session, image_id: uuid.UUID, tenant_id: uuid.UUID) -> Prod
     return image
 
 
+def _moderatable_image(db: Session, image_id: uuid.UUID, current_user: User) -> ProductImage:
+    """Owners may moderate their own workspace; admins may moderate globally."""
+    query = db.query(ProductImage).filter(ProductImage.id == image_id)
+    if current_user.role != "admin":
+        query = query.filter(ProductImage.tenant_id == current_user.tenant_id)
+    image = query.first()
+    if not image:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found.")
+    return image
+
+
 @router.post("/products/{product_id}/images", response_model=ProductImageOut, status_code=status.HTTP_201_CREATED)
 def upload_product_image(
     product_id: uuid.UUID,
@@ -119,6 +130,11 @@ def update_share_consent(
     db: Session = Depends(get_db),
 ) -> ProductImageOut:
     image = _owned_image(db, image_id, current_user.tenant_id)
+    if current_user.id != image.uploaded_by_user_id and current_user.role not in ("owner", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the uploader or a workspace owner/admin can change photo consent.",
+        )
     consent = bool(payload.get("share_consent"))
     image.share_consent = consent
     if consent and image.review_status in ("private", "rejected"):
@@ -146,19 +162,30 @@ def review_shared_photo(
     current_user: User = Depends(require_roles("owner", "admin")),
     db: Session = Depends(get_db),
 ) -> ProductImageOut:
-    image = _owned_image(db, image_id, current_user.tenant_id)
+    image = _moderatable_image(db, image_id, current_user)
     if not image.share_consent:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Retailer has not consented to sharing this photo.")
+    if image.review_status != "pending":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Photo is not awaiting review.")
     approve = bool(payload.get("approve"))
     if not approve:
         image.review_status = "rejected"
+        record_audit_event(
+            db,
+            tenant_id=image.tenant_id,
+            user_id=current_user.id,
+            action="product.photo_rejected",
+            entity_type="product_image",
+            entity_id=str(image.id),
+            metadata={"reviewer_role": current_user.role},
+        )
         db.commit()
         db.refresh(image)
         return ProductImageOut.model_validate(image)
 
     if not storage_enabled():
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Photo storage is not configured.")
-    product = db.query(Product).filter(Product.id == image.product_id, Product.tenant_id == current_user.tenant_id).first()
+    product = db.query(Product).filter(Product.id == image.product_id, Product.tenant_id == image.tenant_id).first()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
     catalog = None
@@ -187,7 +214,7 @@ def review_shared_photo(
         is_primary=False,
         source_name="retailer_shared",
         license="Submitted by retailer for shared catalogue use",
-        attribution=f"Retailer photo contributed by {current_user.tenant_id}",
+        attribution=f"Retailer photo contributed by {image.tenant_id}",
         uploaded_by_tenant_id=current_user.tenant_id,
         verification_status="approved",
     )
@@ -195,7 +222,7 @@ def review_shared_photo(
     image.review_status = "approved"
     record_audit_event(
         db,
-        tenant_id=current_user.tenant_id,
+        tenant_id=image.tenant_id,
         user_id=current_user.id,
         action="product.photo_shared",
         entity_type="product_image",
@@ -244,7 +271,13 @@ def list_pending_catalog_images(
     current_user: User = Depends(require_roles("owner", "admin")),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    rows = db.query(ProductImage).filter(ProductImage.share_consent.is_(True), ProductImage.review_status == "pending").all()
+    query = db.query(ProductImage).filter(
+        ProductImage.share_consent.is_(True),
+        ProductImage.review_status == "pending",
+    )
+    if current_user.role != "admin":
+        query = query.filter(ProductImage.tenant_id == current_user.tenant_id)
+    rows = query.all()
     return [
         {
             "id": str(r.id),
