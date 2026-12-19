@@ -1,9 +1,10 @@
-import uuid
+﻿import uuid
 from typing import Any, Generator
 
 from sqlalchemy import CHAR, JSON, create_engine, event
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 from sqlalchemy.types import TypeDecorator
 
 from app.core.config import get_settings
@@ -52,7 +53,7 @@ class Base(DeclarativeBase):
 def normalize_database_url(database_url: str) -> str:
     if database_url.startswith("postgres://"):
         return "postgresql+psycopg://" + database_url[len("postgres://"):]
-    if database_url.startswith("postgresql://"):
+    if database_url.startswith("postgresql://") and "+" not in database_url.split("://", 1)[0]:
         return "postgresql+psycopg://" + database_url[len("postgresql://"):]
     return database_url
 
@@ -60,15 +61,24 @@ def normalize_database_url(database_url: str) -> str:
 def _build_engine(database_url: str):
     database_url = normalize_database_url(database_url)
     connect_args = {}
+    kwargs: dict[str, Any] = {
+        "pool_pre_ping": True,
+    }
     if database_url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
+        kwargs["connect_args"] = connect_args
     elif database_url.startswith("postgresql"):
         connect_args["connect_timeout"] = 10
-    eng = create_engine(
-        database_url,
-        connect_args=connect_args,
-        pool_pre_ping=True,
-    )
+        # SSL is controlled by DATABASE_URL (e.g. ?sslmode=require for Supabase).
+        kwargs["connect_args"] = connect_args
+        kwargs["pool_size"] = 5
+        kwargs["max_overflow"] = 5
+        kwargs["pool_recycle"] = 1800
+        kwargs["pool_timeout"] = 30
+    else:
+        kwargs["connect_args"] = connect_args
+
+    eng = create_engine(database_url, **kwargs)
     if database_url.startswith("sqlite"):
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):

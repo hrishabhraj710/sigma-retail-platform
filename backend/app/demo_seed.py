@@ -1,4 +1,4 @@
-"""Realistic synthetic demo environment for SIGMA (105 products, 3 outlets, 4 suppliers, sales, inventory, intelligence, POs & GRNs)."""
+﻿"""Realistic synthetic demo environment for SIGMA (105 products, 3 outlets, 4 suppliers, sales, inventory, intelligence, POs & GRNs)."""
 import random
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -32,8 +32,10 @@ CATEGORIES = [
 
 def run_demo_seed() -> None:
     settings = get_settings()
-    if settings.APP_ENV.lower() == "production":
-        raise RuntimeError("Refusing to run synthetic demo seed in production.")
+    if settings.environment.lower() == "production" and not settings.SIGMA_SEED_DEMO:
+        raise RuntimeError(
+            "Refusing to run synthetic demo seed in production unless SIGMA_SEED_DEMO=true."
+        )
 
     db = SessionLocal()
     try:
@@ -271,3 +273,4 @@ def run_demo_seed() -> None:
 
 if __name__ == "__main__":
     run_demo_seed()
+

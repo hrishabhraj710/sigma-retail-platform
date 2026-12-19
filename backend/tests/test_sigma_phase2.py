@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+﻿from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.config import Settings
@@ -26,11 +26,11 @@ def _signup(client, email: str, business: str, code: str = "OUT-01"):
 
 
 def test_security_hardening_signout_and_prod_secret():
-    prod_cfg = Settings(APP_ENV="production", SECRET_KEY="dev-secret-key-change-before-production-sigma-2026")
+    prod_cfg = Settings(APP_ENV="production", SECRET_KEY="dev-secret-key-change-before-production-sigma-2026", DATABASE_URL="postgresql+psycopg://u:p@localhost/db")
     with pytest.raises(ValueError):
         prod_cfg.validate_production_safety()
 
-    safe_cfg = Settings(APP_ENV="production", SECRET_KEY="A" * 40)
+    safe_cfg = Settings(APP_ENV="production", SECRET_KEY="A" * 40, DATABASE_URL="postgresql+psycopg://u:p@localhost/db")
     safe_cfg.validate_production_safety()
 
 
@@ -205,3 +205,4 @@ def test_phase2_full_intelligence_pipeline_and_isolation(client):
     dash_b = client.get("/api/v1/intelligence/dashboard", headers=headers_b).json()
     assert dash_b["total_skus_analysed"] == 0
     assert dash_b["stockout_risks_count"] == 0
+
