@@ -15,7 +15,7 @@ from app.ingestion.parsers.file_parser import FileParseError, parse_retail_file
 from app.ingestion.validators.row_validator import validate_import_rows
 from app.models.catalog import Product
 from app.models.ingestion import DataSource, ImportError, ImportJob, ImportStagedRow
-from app.models.operations import InventorySnapshot, SalesTransaction, SalesTransactionItem
+from app.models.operations import InventoryBatch, InventorySnapshot, SalesTransaction, SalesTransactionItem
 from app.services.audit import record_audit_event
 from app.services.sku_matching import upsert_unmatched_sku_mappings
 
@@ -455,6 +455,27 @@ def confirm_import_job(
                         import_job_id=job.id,
                     )
                     db.add(snap)
+                    # Optional batch/expiry capture (when source provides them)
+                    batch_code = (d.get("batch_code") or "").strip() or None
+                    expiry_raw = d.get("expiry_date")
+                    expiry_date = None
+                    if expiry_raw:
+                        try:
+                            expiry_date = datetime.fromisoformat(str(expiry_raw)).date()
+                        except Exception:
+                            expiry_date = None
+                    if batch_code or expiry_date:
+                        db.add(InventoryBatch(
+                            tenant_id=tenant_id,
+                            outlet_id=outlet_id,
+                            product_id=product_id,
+                            batch_code=batch_code,
+                            expiry_date=expiry_date,
+                            quantity_on_hand=Decimal(d["quantity_on_hand"]),
+                            received_at=snap_ts,
+                            source_system=source_system,
+                            is_active=True,
+                        ))
                     inserted += 1
 
         duration_ms = int((time.perf_counter() - start_ms) * 1000)

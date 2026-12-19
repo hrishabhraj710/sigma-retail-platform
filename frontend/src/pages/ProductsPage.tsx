@@ -4,16 +4,24 @@ import { Plus, ScanBarcode, Search, SlidersHorizontal, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "@/services/api";
 
-type Item = { product_id:string; sku:string; barcode?:string|null; product_name:string; category?:string|null; unit_of_measure:string; total_quantity:number; stock_status:string; outlets:any[]; selling_price?:string };
+type Item = { product_id:string; sku:string; barcode?:string|null; product_name:string; category?:string|null; unit_of_measure:string; total_quantity:number; stock_status:string; outlets:any[]; selling_price?:string; earliest_expiry?:string|null; expiring_soon?:boolean; expired_batches?:boolean };
 
 const status = (s:string) => s==='out_of_stock'?{label:'Out of stock',cls:'bg-rose-50 text-rose-700 ring-rose-200'}:s==='running_low'?{label:'Running low',cls:'bg-amber-50 text-amber-800 ring-amber-200'}:{label:'Enough stock',cls:'bg-emerald-50 text-emerald-700 ring-emerald-200'};
+
+function Batches({productId}:{productId:string}) {
+  const b = useQuery({queryKey:['batches',productId], queryFn: ()=>api.listInventoryBatches({product_id:productId})});
+  const items = (b.data?.items||[]) as any[];
+  if (b.isLoading) return <div className="text-sm text-slate-500">Loading batches...</div>;
+  if (!items.length) return <div className="text-sm text-slate-500">No batch/expiry records yet.</div>;
+  return <div className="space-y-2">{items.map((x:any)=>(<div key={x.id} className="flex items-center justify-between rounded-xl border border-stone-200 px-3 py-2 text-sm"><div><div className="font-medium text-slate-800">{x.batch_code || 'No batch code'} <span className="text-slate-400">· {x.outlet_name}</span></div><div className={`text-xs ${x.expiry_status==='expired'?'text-rose-700':x.expiry_status==='expiring_soon'?'text-orange-700':'text-slate-500'}`}>{x.expiry_date ? `Expiry ${x.expiry_date}` : 'No expiry date'} {x.expiry_status==='expired'?'(expired)':x.expiry_status==='expiring_soon'?'(expiring soon)':''}</div></div><div className="font-semibold text-slate-900">{Number(x.quantity_on_hand).toLocaleString()} {x.unit_of_measure}</div></div>))}</div>;
+}
 
 export function ProductsPage() {
   const [q,setQ]=useState(''); const [cat,setCat]=useState(''); const [filter,setFilter]=useState('all'); const [view,setView]=useState<'grid'|'list'>('grid');
   const [selected,setSelected]=useState<Item|null>(null); const [addOpen,setAddOpen]=useState(false);
   const [form,setForm]=useState({sku:'',barcode:'',product_name:'',category:'',brand:'',unit_of_measure:'pcs',selling_price:'0',cost_price:'0'});
   const [saving,setSaving]=useState(false); const [msg,setMsg]=useState<string|null>(null);
-  const [adjust,setAdjust] = useState<{item:Item; qty:string; outlet:string; mode:'add'|'remove'}|null>(null);
+  const [adjust,setAdjust] = useState<{item:Item; qty:string; outlet:string; mode:'add'|'remove'; batch_code:string; expiry_date:string}|null>(null);
 
   const summary = useQuery({queryKey:['inventory-summary'], queryFn: api.getInventorySummary});
   const outlets = useQuery({queryKey:['outlets'], queryFn: api.listOutlets});
@@ -43,7 +51,7 @@ export function ProductsPage() {
     const outlet = adjust.outlet || outlets.data?.[0]?.id || adjust.item.outlets?.[0]?.outlet_id;
     if(!outlet){setMsg('Add an outlet in Settings first.'); setSaving(false); return;}
     try {
-      await api.adjustInventory({product_id:adjust.item.product_id, outlet_id:outlet, quantity_delta: adjust.mode==='add'?n:-n, movement_type: adjust.mode==='add'?'stock_added':'stock_removed', note: adjust.mode==='add'?'Added from Inventory':'Removed from Inventory'});
+      await api.adjustInventory({product_id:adjust.item.product_id, outlet_id:outlet, quantity_delta: adjust.mode==='add'?n:-n, movement_type: adjust.mode==='add'?'stock_added':'stock_removed', note: adjust.mode==='add'?'Added from Inventory':'Removed from Inventory', batch_code: adjust.mode==='add' ? (adjust.batch_code||undefined) : undefined, expiry_date: adjust.mode==='add' ? (adjust.expiry_date||undefined) : undefined});
       setAdjust(null); await summary.refetch();
     } catch(err){ setMsg(err instanceof Error?err.message:'Could not update stock'); } finally { setSaving(false); }
   };
@@ -91,10 +99,11 @@ export function ProductsPage() {
             <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Available</div><div className="mt-1 text-2xl font-extrabold text-slate-900">{Number(selected.total_quantity).toLocaleString()}</div><div className="text-xs text-slate-500">{selected.unit_of_measure}</div></div>
             <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Status</div><div className="mt-2"><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${status(selected.stock_status).cls}`}>{status(selected.stock_status).label}</span></div></div>
             <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Selling price</div><div className="mt-1 text-lg font-bold text-slate-900">₹{selected.selling_price || '—'}</div></div>
-            <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Barcode</div><div className="mt-1 font-mono text-sm text-slate-900 break-all">{selected.barcode || '—'}</div></div>
+            <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Barcode / expiry</div><div className="mt-1 font-mono text-sm text-slate-900 break-all">{selected.barcode || '—'}</div><div className={`mt-1 text-xs ${selected.expired_batches?'text-rose-700':selected.expiring_soon?'text-orange-700':'text-slate-500'}`}>{selected.earliest_expiry ? `Earliest expiry: ${selected.earliest_expiry}` : 'No expiry tracked'}</div></div>
           </div>
           <div className="mt-5"><h4 className="text-sm font-semibold text-slate-900">Stock by outlet</h4><div className="mt-2 space-y-2">{(selected.outlets||[]).length?selected.outlets.map((o:any)=><div key={o.outlet_id} className="flex items-center justify-between rounded-xl border border-stone-200 px-3 py-2 text-sm"><span className="text-slate-700">{o.outlet_name}</span><span className="font-semibold text-slate-900">{Number(o.quantity).toLocaleString()} {selected.unit_of_measure}</span></div>):<div className="text-sm text-slate-500">No stock recorded yet.</div>}</div></div>
-          <div className="mt-6 flex flex-wrap gap-3"><button onClick={()=>{setAdjust({item:selected, qty:'1', outlet:selected.outlets?.[0]?.outlet_id||outlets.data?.[0]?.id||'', mode:'add'});}} className="btn-primary">Add stock</button><button onClick={()=>{setAdjust({item:selected, qty:'1', outlet:selected.outlets?.[0]?.outlet_id||outlets.data?.[0]?.id||'', mode:'remove'});}} className="btn-secondary">Remove stock</button></div>
+          <div className="mt-5"><h4 className="text-sm font-semibold text-slate-900">Batches & expiry</h4><div className="mt-2"><Batches productId={selected.product_id} /></div></div>
+          <div className="mt-6 flex flex-wrap gap-3"><button onClick={()=>{setAdjust({item:selected, qty:'1', outlet:selected.outlets?.[0]?.outlet_id||outlets.data?.[0]?.id||'', mode:'add', batch_code:'', expiry_date:''});}} className="btn-primary">Add stock</button><button onClick={()=>{setAdjust({item:selected, qty:'1', outlet:selected.outlets?.[0]?.outlet_id||outlets.data?.[0]?.id||'', mode:'remove', batch_code:'', expiry_date:''});}} className="btn-secondary">Remove stock</button></div>
           {msg && <div className="mt-3 text-sm text-amber-700">{msg}</div>}
         </div>
       </div>
@@ -108,6 +117,8 @@ export function ProductsPage() {
           <div className="mt-4 space-y-4">
             <div><label className="mb-1 block text-xs font-semibold text-slate-700">Outlet</label><select className="form-input" value={adjust.outlet} onChange={e=>setAdjust({...adjust,outlet:e.target.value})}>{(outlets.data||[]).map((o:any)=><option key={o.id} value={o.id}>{o.outlet_name}</option>)}</select></div>
             <div><label className="mb-1 block text-xs font-semibold text-slate-700">Quantity</label><input className="form-input" type="number" min="1" step="1" value={adjust.qty} onChange={e=>setAdjust({...adjust,qty:e.target.value})}/></div>
+            {adjust.mode==='add' && <><div><label className="mb-1 block text-xs font-semibold text-slate-700">Batch (optional)</label><input className="form-input" value={adjust.batch_code} onChange={e=>setAdjust({...adjust,batch_code:e.target.value})} placeholder="e.g. BATCH-001"/></div>
+            <div><label className="mb-1 block text-xs font-semibold text-slate-700">Expiry date (optional)</label><input className="form-input" type="date" value={adjust.expiry_date} onChange={e=>setAdjust({...adjust,expiry_date:e.target.value})}/></div></>}
           </div>
           <div className="mt-6 flex justify-end gap-3"><button type="button" className="btn-secondary" onClick={()=>setAdjust(null)}>Cancel</button><button disabled={saving} className="btn-primary">{saving?'Saving...':'Save'}</button></div>
         </form>

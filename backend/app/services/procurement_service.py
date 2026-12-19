@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.catalog import Product
 from app.models.intelligence import ReplenishmentRecommendation
-from app.models.operations import InventorySnapshot
+from app.models.operations import InventoryBatch, InventorySnapshot
 from app.models.procurement import (
     GoodsReceivedItem,
     GoodsReceivedNote,
@@ -328,6 +328,37 @@ def record_goods_receipt(
                     created_by_user_id=user.id,
                 )
                 db.add(mov)
+
+                batch_code = (line.get("batch_code") or "").strip() or None
+                expiry_date = line.get("expiry_date")
+                existing_batch = None
+                if batch_code or expiry_date:
+                    bq = db.query(InventoryBatch).filter(
+                        InventoryBatch.tenant_id == tenant_id,
+                        InventoryBatch.outlet_id == po.outlet_id,
+                        InventoryBatch.product_id == po_item.product_id,
+                        InventoryBatch.is_active == True,
+                    )
+                    if batch_code:
+                        bq = bq.filter(InventoryBatch.batch_code == batch_code)
+                    if expiry_date:
+                        bq = bq.filter(InventoryBatch.expiry_date == expiry_date)
+                    existing_batch = bq.first()
+                if existing_batch:
+                    existing_batch.quantity_on_hand = Decimal(existing_batch.quantity_on_hand) + accepted
+                    existing_batch.updated_at = now
+                else:
+                    db.add(InventoryBatch(
+                        tenant_id=tenant_id,
+                        outlet_id=po.outlet_id,
+                        product_id=po_item.product_id,
+                        batch_code=batch_code,
+                        expiry_date=expiry_date,
+                        quantity_on_hand=accepted,
+                        received_at=now,
+                        source_system="grn",
+                        is_active=True,
+                    ))
 
         all_fulfilled = all(Decimal(i.received_qty) >= Decimal(i.ordered_qty) for i in po.items)
         po.status = "completed" if all_fulfilled else "partially_received"

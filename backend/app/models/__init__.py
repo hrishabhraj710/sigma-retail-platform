@@ -7,7 +7,7 @@ from app.models.intelligence import (
     ReplenishmentRecommendation,
     SkuMapping,
 )
-from app.models.operations import AuditEvent, InventorySnapshot, SalesTransaction, SalesTransactionItem
+from app.models.operations import AuditEvent, InventoryBatch, InventorySnapshot, SalesTransaction, SalesTransactionItem
 from app.models.procurement import (
     GoodsReceivedItem,
     GoodsReceivedNote,
@@ -27,6 +27,7 @@ __all__ = [
     "SalesTransaction",
     "SalesTransactionItem",
     "InventorySnapshot",
+    "InventoryBatch",
     "DataSource",
     "ImportJob",
     "ImportError",

@@ -11,6 +11,8 @@ export function ScanPage() {
   const [found, setFound] = useState<any | null>(null);
   const [qty, setQty] = useState("1");
   const [outletId, setOutletId] = useState("");
+  const [batchCode, setBatchCode] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ sku: "", barcode: "", product_name: "", category: "", unit_of_measure: "pcs", selling_price: "0", cost_price: "0" });
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -86,7 +88,7 @@ export function ScanPage() {
       if (!found) throw new Error('No product selected');
       const n = Number(qty); if (!n || n <= 0) throw new Error('Enter a quantity greater than 0');
       const oid = outletId || outlets.data?.[0]?.id; if (!oid) throw new Error('Add an outlet in Settings first.');
-      return api.adjustInventory({ product_id: found.id, outlet_id: oid, quantity_delta: n, movement_type: 'stock_added', note: 'Added from Scan screen' });
+      return api.adjustInventory({ product_id: found.id, outlet_id: oid, quantity_delta: n, movement_type: 'stock_added', note: 'Added from Scan screen', batch_code: batchCode || undefined, expiry_date: expiryDate || undefined });
     },
     onSuccess: async () => { setMessage('Stock added successfully.'); setQty('1'); await qc.invalidateQueries({queryKey:['inventory-summary']}); await qc.invalidateQueries({queryKey:['dashboard-overview']}); },
     onError: (e:any) => setMessage(e?.message || 'Could not add stock.')
@@ -100,7 +102,7 @@ export function ScanPage() {
       const n = Number(qty);
       const oid = outletId || outlets.data?.[0]?.id;
       if (n > 0 && oid) {
-        await api.adjustInventory({ product_id: p.id, outlet_id: oid, quantity_delta: n, movement_type: 'stock_added', note: 'Initial stock from Scan screen' });
+        await api.adjustInventory({ product_id: p.id, outlet_id: oid, quantity_delta: n, movement_type: 'stock_added', note: 'Initial stock from Scan screen', batch_code: batchCode || undefined, expiry_date: expiryDate || undefined });
       }
       return p;
     },
@@ -160,6 +162,8 @@ export function ScanPage() {
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Add quantity</span><input className="form-input" type="number" min="1" value={qty} onChange={e=>setQty(e.target.value)} /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Outlet</span><select className="form-input" value={outletId} onChange={e=>setOutletId(e.target.value)}>{(outlets.data||[]).map((o:any)=><option key={o.id} value={o.id}>{o.outlet_name}</option>)}</select></label>
+                <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Batch (optional)</span><input className="form-input" value={batchCode} onChange={e=>setBatchCode(e.target.value)} placeholder="e.g. BATCH-001" /></label>
+                <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Expiry date (optional)</span><input className="form-input" type="date" value={expiryDate} onChange={e=>setExpiryDate(e.target.value)} /></label>
               </div>
               <button className="btn-primary mt-4 w-full" onClick={()=>addStock.mutate()} disabled={addStock.isPending}>{addStock.isPending ? 'Saving...' : 'Add stock'}</button>
             </div>
@@ -177,6 +181,8 @@ export function ScanPage() {
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Unit</span><input className="form-input" value={form.unit_of_measure} onChange={e=>setForm({...form,unit_of_measure:e.target.value})} /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Quantity to add</span><input className="form-input" type="number" min="0" value={qty} onChange={e=>setQty(e.target.value)} /></label>
                 <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Selling price</span><input className="form-input" type="number" min="0" step="0.01" value={form.selling_price} onChange={e=>setForm({...form,selling_price:e.target.value})} /></label>
+                <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Batch (optional)</span><input className="form-input" value={batchCode} onChange={e=>setBatchCode(e.target.value)} placeholder="e.g. BATCH-001" /></label>
+                <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Expiry date (optional)</span><input className="form-input" type="date" value={expiryDate} onChange={e=>setExpiryDate(e.target.value)} /></label>
               </div>
               <button className="btn-primary mt-4 w-full" onClick={()=>createProduct.mutate()} disabled={createProduct.isPending}>{createProduct.isPending ? 'Saving...' : 'Save product & add stock'}</button>
             </div>

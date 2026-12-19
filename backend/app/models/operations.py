@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, GUID, JSONType
@@ -85,6 +85,27 @@ class InventorySnapshot(Base):
     source_system: Mapped[str] = mapped_column(String(80), nullable=False, default="csv_upload")
     import_job_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class InventoryBatch(Base):
+    __tablename__ = "inventory_batches"
+    __table_args__ = (
+        Index("ix_inv_batch_tenant_outlet_product", "tenant_id", "outlet_id", "product_id"),
+        Index("ix_inv_batch_tenant_expiry", "tenant_id", "expiry_date"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    outlet_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("outlets.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("products.id", ondelete="RESTRICT"), nullable=False)
+    batch_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    expiry_date = mapped_column(Date, nullable=True)
+    quantity_on_hand: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False, default=Decimal("0.0000"))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    source_system: Mapped[str] = mapped_column(String(80), nullable=False, default="manual_adjustment")
+    is_active: Mapped[bool] = mapped_column(nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
 class AuditEvent(Base):

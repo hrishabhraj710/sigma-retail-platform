@@ -140,8 +140,16 @@ export const api = {
 
   getInventorySummary: () => request<any>("/inventory/summary"),
 
-  adjustInventory: (payload: { product_id: string; outlet_id: string; quantity_delta: number; movement_type: string; note?: string }) =>
+  adjustInventory: (payload: { product_id: string; outlet_id: string; quantity_delta: number; movement_type: string; note?: string; batch_code?: string; expiry_date?: string }) =>
     request<any>("/inventory/adjust", { method: "POST", body: JSON.stringify(payload) }),
+
+  listInventoryBatches: (params: { outlet_id?: string; product_id?: string; include_empty?: boolean } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.outlet_id) sp.set("outlet_id", params.outlet_id);
+    if (params.product_id) sp.set("product_id", params.product_id);
+    if (params.include_empty) sp.set("include_empty", "true");
+    return request<any>(`/inventory/batches?${sp.toString()}`);
+  },
 
   listInventory: (params: { outlet_id?: string; page?: number; page_size?: number } = {}) => {
     const sp = new URLSearchParams();

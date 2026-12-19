@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/useAuth";
 type SummaryItem = {
   product_id: string; sku: string; barcode?: string | null; product_name: string; category?: string | null;
   unit_of_measure: string; total_quantity: number; stock_status: "enough"|"running_low"|"out_of_stock"; outlets: any[];
+  earliest_expiry?: string | null; expiring_soon?: boolean; expired_batches?: boolean; active_batches?: number;
 };
 
 function statusMeta(status: string) {
@@ -32,6 +33,14 @@ function ProductTile({ item, onAdd }: { item: SummaryItem; onAdd: (p: SummaryIte
       <div className="mt-4 min-w-0">
         <div className="truncate text-sm font-semibold text-slate-900">{item.product_name}</div>
         <div className="mt-0.5 truncate text-xs text-slate-500">{item.category || "Uncategorised"}{item.barcode ? ` · ${item.barcode}` : ""}</div>
+        {(item.expired_batches || item.expiring_soon) && (
+          <div className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${item.expired_batches ? 'bg-rose-50 text-rose-700' : 'bg-orange-50 text-orange-700'}`}>
+            {item.expired_batches ? 'Has expired batch' : 'Expiring soon'}
+          </div>
+        )}
+        {item.earliest_expiry && !item.expired_batches && !item.expiring_soon && (
+          <div className="mt-2 text-[11px] text-slate-500">Expiry: {item.earliest_expiry}</div>
+        )}
       </div>
       <div className="mt-4 flex items-end justify-between gap-3">
         <div>
@@ -111,7 +120,7 @@ export function OverviewPage() {
         <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Total products</span><Boxes className="h-5 w-5 text-slate-400" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.total_products}</div><div className="mt-1 text-xs text-slate-500">In your catalogue</div></div>
         <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Enough stock</span><CheckCircle2 className="h-5 w-5 text-emerald-600" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.enough_stock}</div><div className="mt-1 text-xs text-emerald-700">Ready to sell</div></div>
         <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Running low</span><AlertTriangle className="h-5 w-5 text-amber-500" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.running_low}</div><div className="mt-1 text-xs text-amber-700">Plan to restock</div></div>
-        <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Out of stock</span><XCircle className="h-5 w-5 text-rose-500" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.out_of_stock}</div><div className="mt-1 text-xs text-rose-700">Needs attention</div></div>
+        <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Out of stock</span><XCircle className="h-5 w-5 text-rose-500" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.out_of_stock}</div><div className="mt-1 text-xs text-rose-700">Needs attention{totals.expiring_soon ? ` · ${totals.expiring_soon} expiring soon` : ''}</div></div>
       </div>
 
       <div className="flex items-center justify-between gap-4">

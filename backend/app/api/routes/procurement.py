@@ -88,6 +88,8 @@ class GRNLineIn(BaseModel):
     damaged_qty: Decimal = Field(default=Decimal("0.00"), ge=0)
     missing_qty: Decimal = Field(default=Decimal("0.00"), ge=0)
     rejected_qty: Decimal = Field(default=Decimal("0.00"), ge=0)
+    batch_code: Optional[str] = None
+    expiry_date: Optional[date] = None
 
 
 class GRNCreate(BaseModel):

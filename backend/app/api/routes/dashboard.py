@@ -12,6 +12,7 @@ from app.models.catalog import Product
 from app.models.ingestion import ImportJob
 from app.models.operations import (
     AuditEvent,
+    InventoryBatch,
     InventorySnapshot,
     SalesTransaction,
     SalesTransactionItem,
@@ -21,7 +22,7 @@ from app.schemas.ingestion import DashboardOverviewOut, ImportJobOut
 from app.services.audit import record_audit_event
 from app.models.procurement import InventoryMovement
 from pydantic import BaseModel, Field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 router = APIRouter(tags=["Dashboard & Operational Data"])
 
@@ -32,6 +33,8 @@ class StockAdjustRequest(BaseModel):
     quantity_delta: Decimal
     movement_type: str = Field(default="manual_adjustment")
     note: Optional[str] = None
+    batch_code: Optional[str] = None
+    expiry_date: Optional[date] = None
 
 
 
@@ -165,6 +168,16 @@ def list_inventory_snapshots(
         .limit(page_size)
         .all()
     )
+    batch_info = {}
+    batches = db.query(InventoryBatch).filter(InventoryBatch.tenant_id == current_user.tenant_id, InventoryBatch.is_active == True, InventoryBatch.quantity_on_hand > 0).all()
+    for b in batches:
+        k=(str(b.outlet_id), str(b.product_id))
+        bi=batch_info.setdefault(k, {"batch_count":0, "earliest_expiry":None})
+        bi["batch_count"] += 1
+        if b.expiry_date:
+            ed = b.expiry_date.isoformat() if hasattr(b.expiry_date,'isoformat') else str(b.expiry_date)
+            if bi["earliest_expiry"] is None or ed < bi["earliest_expiry"]:
+                bi["earliest_expiry"] = ed
     return {
         "items": [
             {
@@ -179,6 +192,8 @@ def list_inventory_snapshots(
                 "quantity_on_hand": str(r.InventorySnapshot.quantity_on_hand),
                 "snapshot_timestamp": r.InventorySnapshot.snapshot_timestamp.isoformat(),
                 "source_system": r.InventorySnapshot.source_system,
+                "batch_count": batch_info.get((str(r.InventorySnapshot.outlet_id), str(r.InventorySnapshot.product_id)), {}).get("batch_count", 0),
+                "earliest_expiry": batch_info.get((str(r.InventorySnapshot.outlet_id), str(r.InventorySnapshot.product_id)), {}).get("earliest_expiry"),
             }
             for r in rows
         ],
@@ -255,7 +270,6 @@ def inventory_summary(
 ) -> dict:
     """Latest quantity per product across outlets (for inventory tiles)."""
     tid = current_user.tenant_id
-    # latest snapshot per product/outlet
     sub = (
         db.query(
             InventorySnapshot.product_id,
@@ -274,6 +288,26 @@ def inventory_summary(
         .filter(InventorySnapshot.tenant_id == tid)
         .all()
     )
+    # batch expiry summary per product
+    batch_rows = (
+        db.query(InventoryBatch)
+        .filter(InventoryBatch.tenant_id == tid, InventoryBatch.is_active == True, InventoryBatch.quantity_on_hand > 0)
+        .all()
+    )
+    batch_map = {}
+    today = datetime.now(timezone.utc).date()
+    for b in batch_rows:
+        pid = str(b.product_id)
+        info = batch_map.setdefault(pid, {"earliest_expiry": None, "expiring_soon": False, "expired": False, "batches": 0})
+        info["batches"] += 1
+        if b.expiry_date:
+            ed = b.expiry_date if isinstance(b.expiry_date, date) and not isinstance(b.expiry_date, datetime) else b.expiry_date.date()
+            if info["earliest_expiry"] is None or ed < info["earliest_expiry"]:
+                info["earliest_expiry"] = ed
+            if ed < today:
+                info["expired"] = True
+            elif (ed - today).days <= 7:
+                info["expiring_soon"] = True
     by_product = {}
     for snap, prod, outlet in rows:
         pid = str(prod.id)
@@ -289,11 +323,14 @@ def inventory_summary(
             "status": prod.status,
             "total_quantity": 0.0,
             "outlets": [],
+            "earliest_expiry": None,
+            "expiring_soon": False,
+            "expired_batches": False,
+            "active_batches": 0,
         })
         qty = float(snap.quantity_on_hand)
         entry["total_quantity"] += qty
         entry["outlets"].append({"outlet_id": str(outlet.id), "outlet_name": outlet.outlet_name, "outlet_code": outlet.outlet_code, "quantity": qty, "snapshot_timestamp": snap.snapshot_timestamp.isoformat()})
-    # include products with no inventory
     products = db.query(Product).filter(Product.tenant_id == tid, Product.status == "active").all()
     for prod in products:
         pid = str(prod.id)
@@ -302,9 +339,15 @@ def inventory_summary(
                 "product_id": pid, "sku": prod.sku, "barcode": prod.barcode, "product_name": prod.product_name,
                 "category": prod.category, "brand": prod.brand, "unit_of_measure": prod.unit_of_measure,
                 "selling_price": str(prod.selling_price), "status": prod.status, "total_quantity": 0.0, "outlets": [],
+                "earliest_expiry": None, "expiring_soon": False, "expired_batches": False, "active_batches": 0,
             }
+    for pid, info in batch_map.items():
+        if pid in by_product:
+            by_product[pid]["earliest_expiry"] = info["earliest_expiry"].isoformat() if info["earliest_expiry"] else None
+            by_product[pid]["expiring_soon"] = info["expiring_soon"]
+            by_product[pid]["expired_batches"] = info["expired"]
+            by_product[pid]["active_batches"] = info["batches"]
     items = list(by_product.values())
-    # simple status
     for it in items:
         q = it["total_quantity"]
         it["stock_status"] = "out_of_stock" if q <= 0 else ("running_low" if q <= 10 else "enough")
@@ -312,7 +355,108 @@ def inventory_summary(
     out_of_stock = sum(1 for i in items if i["stock_status"] == "out_of_stock")
     running_low = sum(1 for i in items if i["stock_status"] == "running_low")
     enough = sum(1 for i in items if i["stock_status"] == "enough")
-    return {"items": items, "totals": {"total_products": total_products, "out_of_stock": out_of_stock, "running_low": running_low, "enough_stock": enough}}
+    expiring_soon = sum(1 for i in items if i.get("expiring_soon") or i.get("expired_batches"))
+    return {"items": items, "totals": {"total_products": total_products, "out_of_stock": out_of_stock, "running_low": running_low, "enough_stock": enough, "expiring_soon": expiring_soon}}
+
+
+def _apply_batch_delta(db, *, tenant_id, outlet_id, product_id, delta: Decimal, batch_code: Optional[str], expiry_date, source_system: str):
+    """Apply stock delta to batch records. Positive adds/creates batch; negative consumes FIFO by expiry then received."""
+    if delta > 0:
+        # merge into existing active batch with same code+expiry when provided
+        q = db.query(InventoryBatch).filter(
+            InventoryBatch.tenant_id == tenant_id,
+            InventoryBatch.outlet_id == outlet_id,
+            InventoryBatch.product_id == product_id,
+            InventoryBatch.is_active == True,
+        )
+        if batch_code:
+            q = q.filter(InventoryBatch.batch_code == batch_code)
+        if expiry_date:
+            q = q.filter(InventoryBatch.expiry_date == expiry_date)
+        existing = q.first() if (batch_code or expiry_date) else None
+        if existing:
+            existing.quantity_on_hand = Decimal(existing.quantity_on_hand) + delta
+            existing.updated_at = datetime.now(timezone.utc)
+            return
+        db.add(InventoryBatch(
+            tenant_id=tenant_id, outlet_id=outlet_id, product_id=product_id,
+            batch_code=batch_code, expiry_date=expiry_date, quantity_on_hand=delta,
+            received_at=datetime.now(timezone.utc), source_system=source_system, is_active=True,
+        ))
+        return
+    # negative: consume from active batches FIFO (earliest expiry first, null expiry last)
+    remaining = -delta
+    batches = (
+        db.query(InventoryBatch)
+        .filter(
+            InventoryBatch.tenant_id == tenant_id,
+            InventoryBatch.outlet_id == outlet_id,
+            InventoryBatch.product_id == product_id,
+            InventoryBatch.is_active == True,
+            InventoryBatch.quantity_on_hand > 0,
+        )
+        .order_by(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date.asc(), InventoryBatch.received_at.asc())
+        .all()
+    )
+    for b in batches:
+        if remaining <= 0:
+            break
+        take = min(Decimal(b.quantity_on_hand), remaining)
+        b.quantity_on_hand = Decimal(b.quantity_on_hand) - take
+        if b.quantity_on_hand <= 0:
+            b.quantity_on_hand = Decimal("0.0000")
+            b.is_active = False
+        b.updated_at = datetime.now(timezone.utc)
+        remaining -= take
+    # if no batches exist, that's fine (snapshot is source of truth for aggregate); we don't block.
+
+
+@router.get("/inventory/batches", response_model=dict)
+def list_inventory_batches(
+    outlet_id: Optional[uuid.UUID] = Query(default=None),
+    product_id: Optional[uuid.UUID] = Query(default=None),
+    include_empty: bool = Query(default=False),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    q = (
+        db.query(InventoryBatch, Product.sku, Product.product_name, Product.unit_of_measure, Outlet.outlet_code, Outlet.outlet_name)
+        .join(Product, Product.id == InventoryBatch.product_id)
+        .join(Outlet, Outlet.id == InventoryBatch.outlet_id)
+        .filter(InventoryBatch.tenant_id == current_user.tenant_id)
+    )
+    if outlet_id:
+        q = q.filter(InventoryBatch.outlet_id == outlet_id)
+    if product_id:
+        q = q.filter(InventoryBatch.product_id == product_id)
+    if not include_empty:
+        q = q.filter(InventoryBatch.is_active == True, InventoryBatch.quantity_on_hand > 0)
+    rows = q.order_by(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date.asc(), InventoryBatch.received_at.desc()).limit(500).all()
+    today = datetime.now(timezone.utc).date()
+    items = []
+    for b, sku, pname, uom, ocode, oname in rows:
+        ed = b.expiry_date
+        exp_status = "no_expiry"
+        if ed:
+            if ed < today:
+                exp_status = "expired"
+            elif (ed - today).days <= 7:
+                exp_status = "expiring_soon"
+            else:
+                exp_status = "fresh"
+        items.append({
+            "id": str(b.id),
+            "outlet_id": str(b.outlet_id), "outlet_code": ocode, "outlet_name": oname,
+            "product_id": str(b.product_id), "sku": sku, "product_name": pname, "unit_of_measure": uom,
+            "batch_code": b.batch_code,
+            "expiry_date": ed.isoformat() if ed else None,
+            "quantity_on_hand": str(b.quantity_on_hand),
+            "received_at": b.received_at.isoformat() if b.received_at else None,
+            "source_system": b.source_system,
+            "is_active": b.is_active,
+            "expiry_status": exp_status,
+        })
+    return {"items": items, "total": len(items)}
 
 
 @router.post("/inventory/adjust", response_model=dict)
@@ -377,6 +521,16 @@ def adjust_inventory(
         created_by_user_id=current_user.id,
     )
     db.add(mov)
+    _apply_batch_delta(
+        db,
+        tenant_id=current_user.tenant_id,
+        outlet_id=outlet.id,
+        product_id=product.id,
+        delta=Decimal(payload.quantity_delta),
+        batch_code=(payload.batch_code.strip() if payload.batch_code else None),
+        expiry_date=payload.expiry_date,
+        source_system="manual_adjustment",
+    )
     record_audit_event(
         db,
         tenant_id=current_user.tenant_id,
@@ -391,6 +545,8 @@ def adjust_inventory(
             "new_stock_qty": str(new_qty),
             "movement_type": payload.movement_type,
             "note": payload.note,
+            "batch_code": payload.batch_code,
+            "expiry_date": payload.expiry_date.isoformat() if payload.expiry_date else None,
         },
     )
     db.commit()
