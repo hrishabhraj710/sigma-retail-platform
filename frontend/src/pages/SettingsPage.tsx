@@ -1,71 +1,88 @@
 import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus, Store } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/services/api";
 
 export function SettingsPage() {
   const { user, tenant, refreshMe } = useAuth();
+  const qc = useQueryClient();
   const [businessName, setBusinessName] = useState(tenant?.business_name || "");
   const [businessType, setBusinessType] = useState(tenant?.business_type || "supermarket");
   const [saved, setSaved] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [outlet, setOutlet] = useState({ outlet_name: "", outlet_code: "", city: "", address: "" });
+  const [busy, setBusy] = useState(false);
+
+  const outlets = useQuery({ queryKey: ["outlets"], queryFn: api.listOutlets });
 
   const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaved(null);
-    setErr(null);
+    e.preventDefault(); setSaved(null); setErr(null);
+    try { await api.updateTenant({ business_name: businessName, business_type: businessType }); await refreshMe(); setSaved("Workspace settings saved."); }
+    catch (error) { setErr(error instanceof Error ? error.message : "Failed to update settings"); }
+  };
+
+  const addOutlet = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(null); setSaved(null);
     try {
-      await api.updateTenant({ business_name: businessName, business_type: businessType });
-      await refreshMe();
-      setSaved("Workspace settings updated.");
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : "Failed to update settings");
-    }
+      await api.createOutlet({ ...outlet });
+      setOutlet({ outlet_name: "", outlet_code: "", city: "", address: "" });
+      setSaved("Outlet added.");
+      await qc.invalidateQueries({ queryKey: ["outlets"] });
+    } catch (error) { setErr(error instanceof Error ? error.message : "Could not add outlet"); }
+    finally { setBusy(false); }
   };
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="space-y-6 max-w-4xl">
       <div>
-        <h2 className="text-xl font-bold text-slate-900">Workspace Settings</h2>
-        <p className="text-sm text-slate-500">Manage your retail workspace profile and account</p>
+        <h1 className="page-title">Settings</h1>
+        <p className="page-sub">Manage your store details, outlets, and account.</p>
       </div>
 
-      <form onSubmit={handleSave} className="card space-y-4 p-6">
-        <h3 className="text-sm font-semibold text-slate-900">Business Profile</h3>
-        {saved && <div className="text-xs text-emerald-700">{saved}</div>}
-        {err && <div className="text-xs text-red-600">{err}</div>}
+      {saved && <div className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{saved}</div>}
+      {err && <div className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{err}</div>}
 
-        <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">Business Name</label>
-          <input
-            className="form-input"
-            value={businessName}
-            onChange={(e) => setBusinessName(e.target.value)}
-            required
-          />
+      <form onSubmit={handleSave} className="card space-y-4 p-6">
+        <h2 className="text-base font-semibold text-slate-900">Business profile</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Business name</span><input className="form-input" value={businessName} onChange={(e) => setBusinessName(e.target.value)} required /></label>
+          <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Business type</span>
+            <select className="form-input" value={businessType} onChange={(e) => setBusinessType(e.target.value)}>
+              <option value="supermarket">Supermarket</option><option value="minimart">Mini-mart</option><option value="grocery">Grocery store</option>
+            </select>
+          </label>
         </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">Business Type</label>
-          <select
-            className="form-input"
-            value={businessType}
-            onChange={(e) => setBusinessType(e.target.value)}
-          >
-            <option value="supermarket">Supermarket Chain</option>
-            <option value="minimart">Organised Mini-Mart</option>
-            <option value="grocery">Grocery Chain</option>
-          </select>
-        </div>
-        <button type="submit" className="btn-primary">
-          Save Changes
-        </button>
+        <button type="submit" className="btn-primary">Save changes</button>
       </form>
 
-      <div className="card space-y-2 p-6 text-sm">
-        <h3 className="font-semibold text-slate-900">Authenticated User</h3>
-        <div className="text-xs text-slate-600">Name: {user?.name}</div>
-        <div className="text-xs text-slate-600">Email: {user?.email}</div>
-        <div className="text-xs text-slate-600">Role: {user?.role}</div>
-        <div className="text-xs text-slate-400 font-mono">Tenant ID: {tenant?.id}</div>
+      <div className="card p-6">
+        <div className="flex items-center gap-2"><Store className="h-5 w-5 text-slate-400" /><h2 className="text-base font-semibold text-slate-900">Stores / outlets</h2></div>
+        <p className="mt-1 text-sm text-slate-500">Stock is tracked per outlet. Add at least one outlet before adding stock.</p>
+        <div className="mt-4 space-y-2">
+          {(outlets.data || []).map((o:any) => (
+            <div key={o.id} className="flex items-center justify-between rounded-xl border border-stone-200 px-4 py-3">
+              <div><div className="text-sm font-medium text-slate-900">{o.outlet_name}</div><div className="text-xs text-slate-500">{o.outlet_code}{o.city ? ` · ${o.city}` : ""}</div></div>
+              <span className={`badge ${o.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-100 text-slate-600'}`}>{o.status === 'active' ? 'Active' : o.status}</span>
+            </div>
+          ))}
+          {!(outlets.data||[]).length && <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">No outlets yet. Add your first store below.</div>}
+        </div>
+        <form onSubmit={addOutlet} className="mt-5 grid gap-3 border-t border-stone-200 pt-5 sm:grid-cols-2">
+          <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Outlet name *</span><input className="form-input" required value={outlet.outlet_name} onChange={e=>setOutlet({...outlet,outlet_name:e.target.value})} placeholder="Main Store" /></label>
+          <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Outlet code *</span><input className="form-input" required value={outlet.outlet_code} onChange={e=>setOutlet({...outlet,outlet_code:e.target.value})} placeholder="STORE-01" /></label>
+          <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">City</span><input className="form-input" value={outlet.city} onChange={e=>setOutlet({...outlet,city:e.target.value})} placeholder="Mumbai" /></label>
+          <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Address</span><input className="form-input" value={outlet.address} onChange={e=>setOutlet({...outlet,address:e.target.value})} placeholder="Optional" /></label>
+          <div className="sm:col-span-2"><button disabled={busy} className="btn-secondary"><Plus className="h-4 w-4" />{busy?'Adding...':'Add outlet'}</button></div>
+        </form>
+      </div>
+
+      <div className="card space-y-2 p-6">
+        <h2 className="text-base font-semibold text-slate-900">Your account</h2>
+        <div className="text-sm text-slate-600">Name: <span className="font-medium text-slate-900">{user?.name}</span></div>
+        <div className="text-sm text-slate-600">Email: <span className="font-medium text-slate-900">{user?.email}</span></div>
+        <div className="text-sm text-slate-600">Role: <span className="font-medium text-slate-900">{user?.role?.replace('_',' ')}</span></div>
+        <p className="pt-2 text-xs text-slate-400">SIGMA keeps your store data private to your workspace.</p>
       </div>
     </div>
   );

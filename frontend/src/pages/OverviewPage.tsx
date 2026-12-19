@@ -1,178 +1,185 @@
-import React from "react";
-import { Link } from "react-router-dom";
+import React, { useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Building2, CheckCircle2, Database, Package, ShoppingCart } from "lucide-react";
+import { AlertTriangle, ArrowRight, Boxes, CheckCircle2, Clock3, PackagePlus, ScanBarcode, Search, XCircle } from "lucide-react";
 import { api } from "@/services/api";
+import { useAuth } from "@/hooks/useAuth";
+
+type SummaryItem = {
+  product_id: string; sku: string; barcode?: string | null; product_name: string; category?: string | null;
+  unit_of_measure: string; total_quantity: number; stock_status: "enough"|"running_low"|"out_of_stock"; outlets: any[];
+};
+
+function statusMeta(status: string) {
+  if (status === "out_of_stock") return { label: "Out of stock", cls: "bg-rose-50 text-rose-700 ring-rose-200", dot: "bg-rose-500" };
+  if (status === "running_low") return { label: "Running low", cls: "bg-amber-50 text-amber-800 ring-amber-200", dot: "bg-amber-500" };
+  return { label: "Enough stock", cls: "bg-emerald-50 text-emerald-700 ring-emerald-200", dot: "bg-emerald-500" };
+}
+
+function ProductTile({ item, onAdd }: { item: SummaryItem; onAdd: (p: SummaryItem) => void }) {
+  const m = statusMeta(item.stock_status);
+  const qty = Number(item.total_quantity || 0);
+  return (
+    <div className="card group flex flex-col p-4 transition hover:shadow-soft">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100 text-lg font-bold text-stone-500">
+          {(item.product_name || "?").slice(0,1).toUpperCase()}
+        </div>
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${m.cls}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />{m.label}
+        </span>
+      </div>
+      <div className="mt-4 min-w-0">
+        <div className="truncate text-sm font-semibold text-slate-900">{item.product_name}</div>
+        <div className="mt-0.5 truncate text-xs text-slate-500">{item.category || "Uncategorised"}{item.barcode ? ` · ${item.barcode}` : ""}</div>
+      </div>
+      <div className="mt-4 flex items-end justify-between gap-3">
+        <div>
+          <div className="text-2xl font-extrabold tracking-tight text-slate-900">{qty.toLocaleString()}</div>
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">{item.unit_of_measure || "units"}</div>
+        </div>
+        <button onClick={() => onAdd(item)} className="rounded-xl bg-stone-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-800">Add stock</button>
+      </div>
+    </div>
+  );
+}
 
 export function OverviewPage() {
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["dashboard-overview"],
-    queryFn: api.getDashboardOverview,
-  });
+  const { tenant, user } = useAuth();
+  const navigate = useNavigate();
+  const [q, setQ] = useState("");
+  const [addItem, setAddItem] = useState<SummaryItem | null>(null);
+  const [outletId, setOutletId] = useState("");
+  const [qty, setQty] = useState("1");
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
 
-  if (isLoading) {
-    return <div className="text-sm text-slate-500">Loading operational overview...</div>;
-  }
+  const summary = useQuery({ queryKey: ["inventory-summary"], queryFn: api.getInventorySummary });
+  const outlets = useQuery({ queryKey: ["outlets"], queryFn: api.listOutlets });
+  const overview = useQuery({ queryKey: ["dashboard-overview"], queryFn: api.getDashboardOverview });
 
-  if (error || !data) {
-    return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-        Failed to load dashboard overview: {error instanceof Error ? error.message : "Unknown error"}
-      </div>
-    );
-  }
+  const items: SummaryItem[] = summary.data?.items || [];
+  const totals = summary.data?.totals || { total_products: 0, enough_stock: 0, running_low: 0, out_of_stock: 0 };
+  const filtered = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    const list = !t ? items : items.filter(i => [i.product_name,i.sku,i.barcode,i.category].some(v => String(v||"").toLowerCase().includes(t)));
+    return list.sort((a,b) => (a.stock_status === b.stock_status ? a.product_name.localeCompare(b.product_name) : (a.stock_status === "out_of_stock" ? -1 : b.stock_status === "out_of_stock" ? 1 : a.stock_status === "running_low" ? -1 : 1))).slice(0, 12);
+  }, [items, q]);
 
-  const hasData =
-    data.active_skus_count > 0 ||
-    data.sales_transactions_count > 0 ||
-    data.inventory_snapshots_count > 0;
+  const onAddStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addItem) return;
+    const chosenOutlet = outletId || addItem.outlets?.[0]?.outlet_id || outlets.data?.[0]?.id;
+    if (!chosenOutlet) { setMsg("Create an outlet first in Settings."); return; }
+    const n = Number(qty);
+    if (!n || n <= 0) { setMsg("Enter a quantity greater than 0."); return; }
+    setSaving(true); setMsg(null);
+    try {
+      await api.adjustInventory({ product_id: addItem.product_id, outlet_id: chosenOutlet, quantity_delta: n, movement_type: "stock_added", note: "Added from Overview" });
+      setMsg("Stock added.");
+      setAddItem(null); setQty("1");
+      await Promise.all([summary.refetch(), overview.refetch()]);
+    } catch (err) { setMsg(err instanceof Error ? err.message : "Could not add stock."); }
+    finally { setSaving(false); }
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Retail Operations Overview</h2>
-          <p className="text-sm text-slate-500">
-            Live database metrics across your outlets and validated imports
-          </p>
+          <div className="text-sm font-medium text-emerald-700">Good to see you{user?.name ? `, ${user.name.split(" ")[0]}` : ""}</div>
+          <h1 className="page-title mt-1">Your store inventory</h1>
+          <p className="page-sub">{tenant?.business_name || "Your workspace"} · See what you have, what’s low, and what needs attention.</p>
         </div>
-        <Link to="/data-centre" className="btn-primary">
-          <Database className="h-4 w-4" />
-          Import Retail Data
-        </Link>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Outlets</span>
-            <Building2 className="h-4 w-4 text-brand-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{data.outlets_count}</div>
-          <div className="mt-1 text-xs text-slate-500">{data.active_outlets_count} active</div>
-        </div>
-
-        <div className="card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Active SKUs</span>
-            <Package className="h-4 w-4 text-brand-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{data.active_skus_count}</div>
-          <div className="mt-1 text-xs text-slate-500">Canonical product master</div>
-        </div>
-
-        <div className="card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Sales Transactions</span>
-            <ShoppingCart className="h-4 w-4 text-brand-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
-            {data.sales_transactions_count}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            Total imported value: {Number(data.sales_total_revenue).toLocaleString()}
-          </div>
-        </div>
-
-        <div className="card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Inventory Snapshots</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
-            {data.inventory_snapshots_count}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {data.latest_inventory_snapshot_at
-              ? `Latest: ${new Date(data.latest_inventory_snapshot_at).toLocaleDateString()}`
-              : "No snapshots yet"}
-          </div>
+        <div className="flex flex-wrap gap-3">
+          <Link to="/scan" className="btn-primary"><ScanBarcode className="h-4 w-4" />Scan product</Link>
+          <Link to="/inventory" className="btn-secondary"><PackagePlus className="h-4 w-4" />Add stock</Link>
         </div>
       </div>
 
-      {!hasData && (
-        <div className="card border-dashed border-brand-300 bg-brand-50/50 p-6">
-          <h3 className="text-base font-semibold text-slate-900">
-            Your workspace is ready for retail data
-          </h3>
-          <p className="mt-1 text-sm text-slate-600">
-            Start by verifying your outlets, then import your Product Master, Historical Sales, and
-            Current Inventory CSV/XLSX files in the Data Centre.
-          </p>
-          <div className="mt-4 flex flex-wrap gap-3">
-            <Link to="/outlets" className="btn-secondary">
-              Manage Outlets
-            </Link>
-            <Link to="/data-centre" className="btn-primary">
-              Start First Import <ArrowRight className="h-4 w-4" />
-            </Link>
+      <div className="card p-4 sm:p-5">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+            <input className="form-input pl-10" placeholder="Search by product name, barcode, or SKU..." value={q} onChange={e=>setQ(e.target.value)} />
           </div>
+          <div className="text-xs text-slate-500">Showing {filtered.length} of {items.length} products</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Total products</span><Boxes className="h-5 w-5 text-slate-400" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.total_products}</div><div className="mt-1 text-xs text-slate-500">In your catalogue</div></div>
+        <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Enough stock</span><CheckCircle2 className="h-5 w-5 text-emerald-600" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.enough_stock}</div><div className="mt-1 text-xs text-emerald-700">Ready to sell</div></div>
+        <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Running low</span><AlertTriangle className="h-5 w-5 text-amber-500" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.running_low}</div><div className="mt-1 text-xs text-amber-700">Plan to restock</div></div>
+        <div className="stat-card"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">Out of stock</span><XCircle className="h-5 w-5 text-rose-500" /></div><div className="mt-3 text-3xl font-extrabold text-slate-900">{totals.out_of_stock}</div><div className="mt-1 text-xs text-rose-700">Needs attention</div></div>
+      </div>
+
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">Inventory</h2>
+          <p className="text-sm text-slate-500">Your products and current quantities at a glance.</p>
+        </div>
+        <Link to="/inventory" className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-700 hover:text-emerald-800">See all <ArrowRight className="h-4 w-4" /></Link>
+      </div>
+
+      {summary.isLoading ? (
+        <div className="card p-8 text-sm text-slate-500">Loading your inventory...</div>
+      ) : filtered.length === 0 ? (
+        <div className="card p-10 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100"><Boxes className="h-7 w-7 text-slate-400" /></div>
+          <h3 className="mt-4 text-base font-semibold text-slate-900">No products to show yet</h3>
+          <p className="mt-1 text-sm text-slate-500">Add your first product or import your product list to get started.</p>
+          <div className="mt-5 flex justify-center gap-3"><Link to="/scan" className="btn-primary">Scan product</Link><Link to="/reports" className="btn-secondary">Import products</Link></div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {filtered.map(item => <ProductTile key={item.product_id} item={item} onAdd={setAddItem} />)}
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="card p-5">
-          <h3 className="text-sm font-semibold text-slate-900">Data Quality & Latest Import</h3>
-          <div className="mt-4 grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <div className="text-xs text-slate-500">Completed Imports</div>
-              <div className="font-semibold text-slate-900">
-                {data.data_quality.completed_imports}
-              </div>
+      <div className="card p-5">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Clock3 className="h-4 w-4 text-slate-400" />Recent activity</div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {(overview.data?.recent_activity || []).slice(0,6).map((ev: any) => (
+            <div key={ev.id} className="rounded-xl bg-stone-50 px-3 py-2.5 text-xs text-slate-600">
+              <div className="font-medium text-slate-800">{String(ev.action || '').replace(/[._]/g,' ')}</div>
+              <div className="mt-0.5 text-slate-500">{new Date(ev.created_at).toLocaleString()}</div>
             </div>
-            <div>
-              <div className="text-xs text-slate-500">Validation Pass Rate</div>
-              <div className="font-semibold text-slate-900">
-                {data.data_quality.pass_rate_percent !== null
-                  ? `${data.data_quality.pass_rate_percent}%`
-                  : "—"}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-slate-500">Successful Rows</div>
-              <div className="font-semibold text-emerald-700">
-                {data.data_quality.successful_rows}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-slate-500">Rejected / Duplicates</div>
-              <div className="font-semibold text-slate-700">
-                {data.data_quality.failed_rows} errors · {data.data_quality.duplicate_rows} dupes
-              </div>
-            </div>
-          </div>
-
-          {data.latest_import && (
-            <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-              <div className="font-medium text-slate-800">
-                Latest: {data.latest_import.file_name} ({data.latest_import.import_type})
-              </div>
-              <div className="mt-1">
-                Status: <span className="font-semibold">{data.latest_import.status}</span> ·{" "}
-                {data.latest_import.successful_rows}/{data.latest_import.total_rows} imported
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="card p-5">
-          <h3 className="text-sm font-semibold text-slate-900">Recent Activity</h3>
-          {data.recent_activity.length === 0 ? (
-            <p className="mt-4 text-xs text-slate-500">No activity recorded yet.</p>
-          ) : (
-            <ul className="mt-3 divide-y divide-slate-100 text-xs">
-              {data.recent_activity.slice(0, 8).map((ev) => (
-                <li key={ev.id} className="flex items-center justify-between py-2">
-                  <span className="font-medium text-slate-700">{ev.action}</span>
-                  <span className="text-slate-400">
-                    {new Date(ev.created_at).toLocaleString()}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          ))}
+          {!(overview.data?.recent_activity || []).length && <div className="text-sm text-slate-500">Activity will appear here as you use SIGMA.</div>}
         </div>
       </div>
+
+      {addItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <form onSubmit={onAddStock} className="card w-full max-w-md p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">Add stock</h3>
+                <p className="mt-1 text-sm text-slate-500">{addItem.product_name}</p>
+              </div>
+              <button type="button" onClick={()=>setAddItem(null)} className="rounded-lg p-1 text-slate-400 hover:bg-stone-100">✕</button>
+            </div>
+            {msg && <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{msg}</div>}
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Store / outlet</label>
+                <select className="form-input" value={outletId || addItem.outlets?.[0]?.outlet_id || outlets.data?.[0]?.id || ""} onChange={e=>setOutletId(e.target.value)}>
+                  {(outlets.data || []).map((o:any)=><option key={o.id} value={o.id}>{o.outlet_name} ({o.outlet_code})</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Quantity to add</label>
+                <input className="form-input" type="number" min="1" step="1" value={qty} onChange={e=>setQty(e.target.value)} />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" onClick={()=>setAddItem(null)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={saving} className="btn-primary">{saving ? "Saving..." : "Add stock"}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

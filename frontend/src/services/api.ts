@@ -135,6 +135,30 @@ export const api = {
       `/products/${id}`
     ),
 
+  createProduct: (payload: any) =>
+    request<Product>("/products", { method: "POST", body: JSON.stringify(payload) }),
+
+  getInventorySummary: () => request<any>("/inventory/summary"),
+
+  adjustInventory: (payload: { product_id: string; outlet_id: string; quantity_delta: number; movement_type: string; note?: string }) =>
+    request<any>("/inventory/adjust", { method: "POST", body: JSON.stringify(payload) }),
+
+  listInventory: (params: { outlet_id?: string; page?: number; page_size?: number } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.outlet_id) sp.set("outlet_id", params.outlet_id);
+    if (params.page) sp.set("page", String(params.page));
+    if (params.page_size) sp.set("page_size", String(params.page_size));
+    return request<any>(`/inventory?${sp.toString()}`);
+  },
+
+  listSales: (params: { outlet_id?: string; page?: number; page_size?: number } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.outlet_id) sp.set("outlet_id", params.outlet_id);
+    if (params.page) sp.set("page", String(params.page));
+    if (params.page_size) sp.set("page_size", String(params.page_size));
+    return request<any>(`/sales?${sp.toString()}`);
+  },
+
   uploadImport: (importType: ImportType, file: File) => {
     const fd = new FormData();
     fd.append("import_type", importType);

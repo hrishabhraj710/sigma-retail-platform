@@ -18,8 +18,21 @@ from app.models.operations import (
 )
 from app.models.tenant import Outlet, User
 from app.schemas.ingestion import DashboardOverviewOut, ImportJobOut
+from app.services.audit import record_audit_event
+from app.models.procurement import InventoryMovement
+from pydantic import BaseModel, Field
+from datetime import datetime, timezone
 
 router = APIRouter(tags=["Dashboard & Operational Data"])
+
+
+class StockAdjustRequest(BaseModel):
+    product_id: uuid.UUID
+    outlet_id: uuid.UUID
+    quantity_delta: Decimal
+    movement_type: str = Field(default="manual_adjustment")
+    note: Optional[str] = None
+
 
 
 @router.get("/dashboard/overview", response_model=DashboardOverviewOut)
@@ -232,4 +245,159 @@ def list_sales_transactions(
         "total": total,
         "page": page,
         "page_size": page_size,
+    }
+
+
+@router.get("/inventory/summary", response_model=dict)
+def inventory_summary(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Latest quantity per product across outlets (for inventory tiles)."""
+    tid = current_user.tenant_id
+    # latest snapshot per product/outlet
+    sub = (
+        db.query(
+            InventorySnapshot.product_id,
+            InventorySnapshot.outlet_id,
+            func.max(InventorySnapshot.snapshot_timestamp).label("max_ts"),
+        )
+        .filter(InventorySnapshot.tenant_id == tid)
+        .group_by(InventorySnapshot.product_id, InventorySnapshot.outlet_id)
+        .subquery()
+    )
+    rows = (
+        db.query(InventorySnapshot, Product, Outlet)
+        .join(sub, (InventorySnapshot.product_id == sub.c.product_id) & (InventorySnapshot.outlet_id == sub.c.outlet_id) & (InventorySnapshot.snapshot_timestamp == sub.c.max_ts))
+        .join(Product, Product.id == InventorySnapshot.product_id)
+        .join(Outlet, Outlet.id == InventorySnapshot.outlet_id)
+        .filter(InventorySnapshot.tenant_id == tid)
+        .all()
+    )
+    by_product = {}
+    for snap, prod, outlet in rows:
+        pid = str(prod.id)
+        entry = by_product.setdefault(pid, {
+            "product_id": pid,
+            "sku": prod.sku,
+            "barcode": prod.barcode,
+            "product_name": prod.product_name,
+            "category": prod.category,
+            "brand": prod.brand,
+            "unit_of_measure": prod.unit_of_measure,
+            "selling_price": str(prod.selling_price),
+            "status": prod.status,
+            "total_quantity": 0.0,
+            "outlets": [],
+        })
+        qty = float(snap.quantity_on_hand)
+        entry["total_quantity"] += qty
+        entry["outlets"].append({"outlet_id": str(outlet.id), "outlet_name": outlet.outlet_name, "outlet_code": outlet.outlet_code, "quantity": qty, "snapshot_timestamp": snap.snapshot_timestamp.isoformat()})
+    # include products with no inventory
+    products = db.query(Product).filter(Product.tenant_id == tid, Product.status == "active").all()
+    for prod in products:
+        pid = str(prod.id)
+        if pid not in by_product:
+            by_product[pid] = {
+                "product_id": pid, "sku": prod.sku, "barcode": prod.barcode, "product_name": prod.product_name,
+                "category": prod.category, "brand": prod.brand, "unit_of_measure": prod.unit_of_measure,
+                "selling_price": str(prod.selling_price), "status": prod.status, "total_quantity": 0.0, "outlets": [],
+            }
+    items = list(by_product.values())
+    # simple status
+    for it in items:
+        q = it["total_quantity"]
+        it["stock_status"] = "out_of_stock" if q <= 0 else ("running_low" if q <= 10 else "enough")
+    total_products = len(items)
+    out_of_stock = sum(1 for i in items if i["stock_status"] == "out_of_stock")
+    running_low = sum(1 for i in items if i["stock_status"] == "running_low")
+    enough = sum(1 for i in items if i["stock_status"] == "enough")
+    return {"items": items, "totals": {"total_products": total_products, "out_of_stock": out_of_stock, "running_low": running_low, "enough_stock": enough}}
+
+
+@router.post("/inventory/adjust", response_model=dict)
+def adjust_inventory(
+    payload: StockAdjustRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if payload.quantity_delta == 0:
+        raise HTTPException(status_code=400, detail="Quantity change cannot be zero.")
+
+    product = (
+        db.query(Product)
+        .filter(Product.id == payload.product_id, Product.tenant_id == current_user.tenant_id)
+        .first()
+    )
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found.")
+    outlet = (
+        db.query(Outlet)
+        .filter(Outlet.id == payload.outlet_id, Outlet.tenant_id == current_user.tenant_id)
+        .first()
+    )
+    if not outlet:
+        raise HTTPException(status_code=404, detail="Outlet not found.")
+
+    latest = (
+        db.query(InventorySnapshot)
+        .filter(
+            InventorySnapshot.tenant_id == current_user.tenant_id,
+            InventorySnapshot.outlet_id == outlet.id,
+            InventorySnapshot.product_id == product.id,
+        )
+        .order_by(InventorySnapshot.snapshot_timestamp.desc())
+        .first()
+    )
+    prev_qty = Decimal(latest.quantity_on_hand) if latest else Decimal("0.0000")
+    new_qty = prev_qty + Decimal(payload.quantity_delta)
+    if new_qty < 0:
+        raise HTTPException(status_code=400, detail="Not enough stock for this change.")
+
+    now = datetime.now(timezone.utc)
+    snap = InventorySnapshot(
+        tenant_id=current_user.tenant_id,
+        outlet_id=outlet.id,
+        product_id=product.id,
+        quantity_on_hand=new_qty,
+        snapshot_timestamp=now,
+        source_system="manual_adjustment",
+    )
+    db.add(snap)
+    mov = InventoryMovement(
+        tenant_id=current_user.tenant_id,
+        outlet_id=outlet.id,
+        product_id=product.id,
+        movement_type=payload.movement_type,
+        quantity_delta=Decimal(payload.quantity_delta),
+        previous_stock_qty=prev_qty,
+        new_stock_qty=new_qty,
+        reference_type="manual",
+        reference_id=str(product.id),
+        created_by_user_id=current_user.id,
+    )
+    db.add(mov)
+    record_audit_event(
+        db,
+        tenant_id=current_user.tenant_id,
+        user_id=current_user.id,
+        action="inventory.adjusted",
+        entity_type="product",
+        entity_id=str(product.id),
+        metadata={
+            "outlet_id": str(outlet.id),
+            "quantity_delta": str(payload.quantity_delta),
+            "previous_stock_qty": str(prev_qty),
+            "new_stock_qty": str(new_qty),
+            "movement_type": payload.movement_type,
+            "note": payload.note,
+        },
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "product_id": str(product.id),
+        "outlet_id": str(outlet.id),
+        "previous_stock_qty": str(prev_qty),
+        "new_stock_qty": str(new_qty),
     }

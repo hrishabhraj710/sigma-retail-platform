@@ -1,168 +1,136 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search, X } from "lucide-react";
+import { Plus, ScanBarcode, Search, SlidersHorizontal, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api } from "@/services/api";
-import type { Product } from "@/types";
+
+type Item = { product_id:string; sku:string; barcode?:string|null; product_name:string; category?:string|null; unit_of_measure:string; total_quantity:number; stock_status:string; outlets:any[]; selling_price?:string };
+
+const status = (s:string) => s==='out_of_stock'?{label:'Out of stock',cls:'bg-rose-50 text-rose-700 ring-rose-200'}:s==='running_low'?{label:'Running low',cls:'bg-amber-50 text-amber-800 ring-amber-200'}:{label:'Enough stock',cls:'bg-emerald-50 text-emerald-700 ring-emerald-200'};
 
 export function ProductsPage() {
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [q,setQ]=useState(''); const [cat,setCat]=useState(''); const [filter,setFilter]=useState('all'); const [view,setView]=useState<'grid'|'list'>('grid');
+  const [selected,setSelected]=useState<Item|null>(null); const [addOpen,setAddOpen]=useState(false);
+  const [form,setForm]=useState({sku:'',barcode:'',product_name:'',category:'',brand:'',unit_of_measure:'pcs',selling_price:'0',cost_price:'0'});
+  const [saving,setSaving]=useState(false); const [msg,setMsg]=useState<string|null>(null);
+  const [adjust,setAdjust] = useState<{item:Item; qty:string; outlet:string; mode:'add'|'remove'}|null>(null);
 
-  const { data: categories = [] } = useQuery({
-    queryKey: ["product-categories"],
-    queryFn: api.listCategories,
-  });
+  const summary = useQuery({queryKey:['inventory-summary'], queryFn: api.getInventorySummary});
+  const outlets = useQuery({queryKey:['outlets'], queryFn: api.listOutlets});
+  const categories = useQuery({queryKey:['product-categories'], queryFn: api.listCategories});
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["products", search, category],
-    queryFn: () => api.listProducts({ search, category, page: 1, page_size: 50 }),
-  });
+  const items:Item[] = summary.data?.items || [];
+  const filtered = useMemo(()=>items.filter(i=>{
+    const t=q.trim().toLowerCase();
+    if(t && ![i.product_name,i.sku,i.barcode,i.category].some(v=>String(v||'').toLowerCase().includes(t))) return false;
+    if(cat && (i.category||'')!==cat) return false;
+    if(filter!=='all' && i.stock_status!==filter) return false;
+    return true;
+  }).sort((a,b)=>a.product_name.localeCompare(b.product_name)),[items,q,cat,filter]);
 
-  const { data: detail } = useQuery({
-    queryKey: ["product-detail", selectedId],
-    queryFn: () => api.getProductDetail(selectedId!),
-    enabled: Boolean(selectedId),
-  });
+  const submitProduct = async (e:React.FormEvent) => {
+    e.preventDefault(); setSaving(true); setMsg(null);
+    try {
+      await api.createProduct({...form, selling_price:Number(form.selling_price||0), cost_price:Number(form.cost_price||0)});
+      setAddOpen(false); setForm({sku:'',barcode:'',product_name:'',category:'',brand:'',unit_of_measure:'pcs',selling_price:'0',cost_price:'0'});
+      await summary.refetch(); await categories.refetch();
+    } catch(err){ setMsg(err instanceof Error?err.message:'Could not save product'); } finally { setSaving(false); }
+  };
 
-  const products = data?.items || [];
+  const doAdjust = async (e:React.FormEvent) => {
+    e.preventDefault(); if(!adjust) return; setSaving(true); setMsg(null);
+    const n = Number(adjust.qty); if(!n||n<=0){setMsg('Enter a quantity greater than 0'); setSaving(false); return;}
+    const outlet = adjust.outlet || outlets.data?.[0]?.id || adjust.item.outlets?.[0]?.outlet_id;
+    if(!outlet){setMsg('Add an outlet in Settings first.'); setSaving(false); return;}
+    try {
+      await api.adjustInventory({product_id:adjust.item.product_id, outlet_id:outlet, quantity_delta: adjust.mode==='add'?n:-n, movement_type: adjust.mode==='add'?'stock_added':'stock_removed', note: adjust.mode==='add'?'Added from Inventory':'Removed from Inventory'});
+      setAdjust(null); await summary.refetch();
+    } catch(err){ setMsg(err instanceof Error?err.message:'Could not update stock'); } finally { setSaving(false); }
+  };
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900">Product Catalogue</h2>
-        <p className="text-sm text-slate-500">
-          Canonical SKUs imported into your SIGMA workspace ({data?.total ?? 0} total)
-        </p>
-      </div>
-
-      <div className="card flex flex-wrap items-center gap-3 p-4">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            className="form-input pl-9"
-            placeholder="Search by SKU, barcode, or product name..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <select
-          className="form-input w-48"
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-        >
-          <option value="">All Categories</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="card overflow-hidden">
-        {isLoading ? (
-          <div className="p-6 text-sm text-slate-500">Loading products...</div>
-        ) : products.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            No products found. Import a Product Master CSV or XLSX file in the Data Centre.
-          </div>
-        ) : (
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-4 py-3">SKU</th>
-                <th className="px-4 py-3">Product Name</th>
-                <th className="px-4 py-3">Barcode</th>
-                <th className="px-4 py-3">Category</th>
-                <th className="px-4 py-3">UOM</th>
-                <th className="px-4 py-3 text-right">Selling Price</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {products.map((p: Product) => (
-                <tr
-                  key={p.id}
-                  onClick={() => setSelectedId(p.id)}
-                  className="cursor-pointer hover:bg-slate-50"
-                >
-                  <td className="px-4 py-3 font-mono text-xs font-semibold text-brand-700">
-                    {p.sku}
-                  </td>
-                  <td className="px-4 py-3 font-medium text-slate-900">{p.product_name}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                    {p.barcode || "—"}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{p.category || "—"}</td>
-                  <td className="px-4 py-3 uppercase text-xs text-slate-600">
-                    {p.unit_of_measure}
-                  </td>
-                  <td className="px-4 py-3 text-right font-medium text-slate-900">
-                    {p.selling_price}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {selectedId && detail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="card w-full max-w-xl p-6">
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="font-mono text-xs text-brand-700">{detail.product.sku}</div>
-                <h3 className="text-lg font-bold text-slate-900">{detail.product.product_name}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedId(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <span className="text-slate-500">Barcode:</span>{" "}
-                <span className="font-medium">{detail.product.barcode || "—"}</span>
-              </div>
-              <div>
-                <span className="text-slate-500">UOM:</span>{" "}
-                <span className="font-medium uppercase">{detail.product.unit_of_measure}</span>
-              </div>
-              <div>
-                <span className="text-slate-500">Selling Price:</span>{" "}
-                <span className="font-medium">{detail.product.selling_price}</span>
-              </div>
-              <div>
-                <span className="text-slate-500">Cost Price:</span>{" "}
-                <span className="font-medium">{detail.product.cost_price}</span>
-              </div>
-            </div>
-            <div className="mt-5">
-              <h4 className="text-xs font-semibold uppercase text-slate-500">
-                Recent Inventory Snapshots
-              </h4>
-              {detail.recent_snapshots.length === 0 ? (
-                <p className="mt-2 text-xs text-slate-500">No inventory snapshots recorded yet.</p>
-              ) : (
-                <ul className="mt-2 divide-y divide-slate-100 text-xs">
-                  {detail.recent_snapshots.map((s) => (
-                    <li key={s.id} className="flex justify-between py-1.5">
-                      <span>
-                        {s.outlet_code} — {s.outlet_name}
-                      </span>
-                      <span className="font-semibold">{s.quantity_on_hand}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+  return <div className="space-y-6">
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div><h1 className="page-title">Inventory</h1><p className="page-sub">All your products, quantities, and stock status in one place.</p></div>
+      <div className="flex gap-3"><Link to="/scan" className="btn-secondary"><ScanBarcode className="h-4 w-4"/>Scan barcode</Link><button className="btn-primary" onClick={()=>setAddOpen(true)}><Plus className="h-4 w-4"/>Add product</button></div>
     </div>
-  );
+
+    <div className="card p-4">
+      <div className="grid gap-3 md:grid-cols-[1fr_180px_180px_auto]">
+        <div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400"/><input className="form-input pl-10" placeholder="Search name, barcode, SKU..." value={q} onChange={e=>setQ(e.target.value)}/></div>
+        <select className="form-input" value={cat} onChange={e=>setCat(e.target.value)}><option value="">All categories</option>{(categories.data||[]).map((c:string)=><option key={c} value={c}>{c}</option>)}</select>
+        <select className="form-input" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All stock levels</option><option value="enough">Enough stock</option><option value="running_low">Running low</option><option value="out_of_stock">Out of stock</option></select>
+        <div className="flex rounded-xl border border-stone-300 bg-white p-1"><button onClick={()=>setView('grid')} className={`rounded-lg px-3 py-2 text-sm font-medium ${view==='grid'?'bg-stone-100 text-slate-900':'text-slate-500'}`}>Grid</button><button onClick={()=>setView('list')} className={`rounded-lg px-3 py-2 text-sm font-medium ${view==='list'?'bg-stone-100 text-slate-900':'text-slate-500'}`}>List</button></div>
+      </div>
+    </div>
+
+    {summary.isLoading ? <div className="card p-8 text-sm text-slate-500">Loading products...</div> : filtered.length===0 ? (
+      <div className="card p-10 text-center"><h3 className="text-base font-semibold text-slate-900">No matching products</h3><p className="mt-1 text-sm text-slate-500">Try a different search, or add a new product.</p></div>
+    ) : view==='grid' ? (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {filtered.map(item=>{ const m=status(item.stock_status); return (
+          <button key={item.product_id} onClick={()=>setSelected(item)} className="card p-4 text-left transition hover:shadow-soft">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100 text-lg font-bold text-stone-500">{item.product_name.slice(0,1).toUpperCase()}</div>
+              <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${m.cls}`}>{m.label}</span>
+            </div>
+            <div className="mt-4 truncate text-sm font-semibold text-slate-900">{item.product_name}</div>
+            <div className="mt-0.5 truncate text-xs text-slate-500">{item.category || 'Uncategorised'}</div>
+            <div className="mt-4 flex items-end justify-between"><div><div className="text-2xl font-extrabold text-slate-900">{Number(item.total_quantity).toLocaleString()}</div><div className="text-xs uppercase tracking-wide text-slate-400">{item.unit_of_measure}</div></div><span className="text-xs font-semibold text-emerald-700">View</span></div>
+          </button>
+        );})}
+      </div>
+    ) : (
+      <div className="card overflow-hidden"><table className="w-full text-left text-sm"><thead className="border-b border-stone-200 bg-stone-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Product</th><th className="px-4 py-3">Category</th><th className="px-4 py-3">Barcode</th><th className="px-4 py-3">Quantity</th><th className="px-4 py-3">Status</th><th className="px-4 py-3"></th></tr></thead><tbody className="divide-y divide-stone-100">{filtered.map(item=>{ const m=status(item.stock_status); return <tr key={item.product_id} className="hover:bg-stone-50"><td className="px-4 py-3 font-medium text-slate-900">{item.product_name}<div className="text-xs text-slate-500">{item.sku}</div></td><td className="px-4 py-3 text-slate-600">{item.category||'—'}</td><td className="px-4 py-3 font-mono text-xs text-slate-500">{item.barcode||'—'}</td><td className="px-4 py-3 font-semibold text-slate-900">{Number(item.total_quantity).toLocaleString()} <span className="font-normal text-slate-400">{item.unit_of_measure}</span></td><td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${m.cls}`}>{m.label}</span></td><td className="px-4 py-3 text-right"><button onClick={()=>setSelected(item)} className="text-sm font-semibold text-emerald-700">View</button></td></tr>;})}</tbody></table></div>
+    )}
+
+    {selected && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+        <div className="card w-full max-w-2xl p-6">
+          <div className="flex items-start justify-between gap-4"><div><div className="text-xs font-semibold uppercase tracking-wide text-slate-400">{selected.sku}</div><h3 className="mt-1 text-xl font-bold text-slate-900">{selected.product_name}</h3><p className="text-sm text-slate-500">{selected.category || 'Uncategorised'} {selected.barcode ? `· Barcode ${selected.barcode}` : ''}</p></div><button onClick={()=>setSelected(null)} className="rounded-lg p-2 text-slate-400 hover:bg-stone-100"><X className="h-5 w-5"/></button></div>
+          <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Available</div><div className="mt-1 text-2xl font-extrabold text-slate-900">{Number(selected.total_quantity).toLocaleString()}</div><div className="text-xs text-slate-500">{selected.unit_of_measure}</div></div>
+            <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Status</div><div className="mt-2"><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${status(selected.stock_status).cls}`}>{status(selected.stock_status).label}</span></div></div>
+            <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Selling price</div><div className="mt-1 text-lg font-bold text-slate-900">₹{selected.selling_price || '—'}</div></div>
+            <div className="rounded-2xl bg-stone-50 p-4"><div className="text-xs text-slate-500">Barcode</div><div className="mt-1 font-mono text-sm text-slate-900 break-all">{selected.barcode || '—'}</div></div>
+          </div>
+          <div className="mt-5"><h4 className="text-sm font-semibold text-slate-900">Stock by outlet</h4><div className="mt-2 space-y-2">{(selected.outlets||[]).length?selected.outlets.map((o:any)=><div key={o.outlet_id} className="flex items-center justify-between rounded-xl border border-stone-200 px-3 py-2 text-sm"><span className="text-slate-700">{o.outlet_name}</span><span className="font-semibold text-slate-900">{Number(o.quantity).toLocaleString()} {selected.unit_of_measure}</span></div>):<div className="text-sm text-slate-500">No stock recorded yet.</div>}</div></div>
+          <div className="mt-6 flex flex-wrap gap-3"><button onClick={()=>{setAdjust({item:selected, qty:'1', outlet:selected.outlets?.[0]?.outlet_id||outlets.data?.[0]?.id||'', mode:'add'});}} className="btn-primary">Add stock</button><button onClick={()=>{setAdjust({item:selected, qty:'1', outlet:selected.outlets?.[0]?.outlet_id||outlets.data?.[0]?.id||'', mode:'remove'});}} className="btn-secondary">Remove stock</button></div>
+          {msg && <div className="mt-3 text-sm text-amber-700">{msg}</div>}
+        </div>
+      </div>
+    )}
+
+    {adjust && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+        <form onSubmit={doAdjust} className="card w-full max-w-md p-6">
+          <h3 className="text-lg font-bold text-slate-900">{adjust.mode==='add'?'Add stock':'Remove stock'}</h3>
+          <p className="mt-1 text-sm text-slate-500">{adjust.item.product_name}</p>
+          <div className="mt-4 space-y-4">
+            <div><label className="mb-1 block text-xs font-semibold text-slate-700">Outlet</label><select className="form-input" value={adjust.outlet} onChange={e=>setAdjust({...adjust,outlet:e.target.value})}>{(outlets.data||[]).map((o:any)=><option key={o.id} value={o.id}>{o.outlet_name}</option>)}</select></div>
+            <div><label className="mb-1 block text-xs font-semibold text-slate-700">Quantity</label><input className="form-input" type="number" min="1" step="1" value={adjust.qty} onChange={e=>setAdjust({...adjust,qty:e.target.value})}/></div>
+          </div>
+          <div className="mt-6 flex justify-end gap-3"><button type="button" className="btn-secondary" onClick={()=>setAdjust(null)}>Cancel</button><button disabled={saving} className="btn-primary">{saving?'Saving...':'Save'}</button></div>
+        </form>
+      </div>
+    )}
+
+    {addOpen && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 overflow-y-auto">
+        <form onSubmit={submitProduct} className="card my-8 w-full max-w-lg p-6">
+          <div className="flex items-start justify-between"><div><h3 className="text-lg font-bold text-slate-900">Add a product</h3><p className="text-sm text-slate-500">Add a product to your catalogue.</p></div><button type="button" onClick={()=>setAddOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-stone-100"><X className="h-5 w-5"/></button></div>
+          {msg && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{msg}</div>}
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <label className="sm:col-span-2 text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Product name *</span><input className="form-input" required value={form.product_name} onChange={e=>setForm({...form,product_name:e.target.value})} placeholder="e.g. Lux Soap 100g"/></label>
+            <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">SKU / code *</span><input className="form-input" required value={form.sku} onChange={e=>setForm({...form,sku:e.target.value})} placeholder="e.g. SOAP-LUX-100"/></label>
+            <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Barcode</span><input className="form-input" value={form.barcode} onChange={e=>setForm({...form,barcode:e.target.value})} placeholder="Scan or type barcode"/></label>
+            <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Category</span><input className="form-input" value={form.category} onChange={e=>setForm({...form,category:e.target.value})} placeholder="e.g. Personal Care"/></label>
+            <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Unit</span><input className="form-input" value={form.unit_of_measure} onChange={e=>setForm({...form,unit_of_measure:e.target.value})} placeholder="pcs / kg / l"/></label>
+            <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Selling price</span><input className="form-input" type="number" min="0" step="0.01" value={form.selling_price} onChange={e=>setForm({...form,selling_price:e.target.value})}/></label>
+            <label className="text-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Cost price</span><input className="form-input" type="number" min="0" step="0.01" value={form.cost_price} onChange={e=>setForm({...form,cost_price:e.target.value})}/></label>
+          </div>
+          <div className="mt-6 flex justify-end gap-3"><button type="button" className="btn-secondary" onClick={()=>setAddOpen(false)}>Cancel</button><button disabled={saving} className="btn-primary">{saving?'Saving...':'Save product'}</button></div>
+        </form>
+      </div>
+    )}
+  </div>;
 }
